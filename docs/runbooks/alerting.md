@@ -188,6 +188,19 @@ The Secrets already synced stay while VSO fails: applications keep running, but 
 
 `verify-lumen-api-signature` has `failurePolicy: Fail`, yet it does not protect against a Kyverno that is down. Measured on k3d (Kyverno 1.18.1, 2 December 2026): with Kyverno scaled to 0, its `Fail` webhooks were gone, and a Pod with a lumen-api image whose signature cannot be checked was admitted. A crash or the loss of its node was not measured.
 
+## Public endpoints
+
+A blackbox exporter in `monitoring` probes each hostname of `airgap_domains` every 30 seconds, through the MetalLB VIP and Traefik, on an endpoint that needs no credentials (`kube-prometheus-stack/blackbox/03-probes.yaml`). lumen-api is probed with an mTLS client certificate, `blackbox-client-cert`, and answers 401 without a token: 401 is its success. So is it for the Traefik dashboard, behind basic auth.
+
+| Alert | Means | Do |
+|---|---|---|
+| `EndpointDown` | a hostname fails its probe for 5 minutes | `curl -kv <url>` from the lab. 404: Traefik has no route for it (`kubectl get ingressroute -A`). 502 or 503: the backend is down. A TLS error: the certificate served |
+| `LumenAPIEndpointDown` | lumen-api cannot be reached through Traefik for 3 minutes | `kubectl get pods -n lumen`, the IngressRoute and the TLSOption `mtls` |
+| `TLSCertificateExpiringSoon` | the certificate Traefik serves for a hostname expires in less than 14 days | see below |
+| `BlackboxProbesAbsent` | no probe result for 10 minutes | `kubectl get pods -n monitoring -l app.kubernetes.io/name=blackbox-exporter`, then the targets `probe/...` in Prometheus |
+
+`TLSCertificateExpiringSoon` and `CertificateExpiringSoon` differ. cert-manager renews `airgap-tls` in `traefik`, and `CertificateExpiringSoon` watches that one. The other namespaces hold copies, refreshed by `03-airgap-zone/scripts/copy-tls-secrets.sh` only. Traefik pools the certificates of every route: measured on k3d, a copy with 7 days left in `argocd` alone was served for `argocd.airgap.local` and for `prometheus.airgap.local`. Run `copy-tls-secrets.sh`: it refreshes the copy of every namespace with a route on `airgap-tls`. Before issue #25 it skipped `lumen`, `vault` and `chaos-mesh`, and it could not update a copy that already existed (`kubectl apply` refused it with `Conflict`, measured on k3d): the copies on the cluster may be older than the Certificate.
+
 ## Node disks
 
 | Alert | Means | Do |
@@ -275,6 +288,23 @@ Found while testing:
 - `controller_runtime_reconcile_errors_total` of VSO stays at 0 while a secret cannot be synced: VSO requeues instead of returning an error. The alert uses the Vault client counters.
 - A request denied by a `ValidatingPolicy` is counted in `kyverno_admission_requests_total` only, not in `kyverno_policy_results_total`.
 - The Kyverno counters live in the memory of the pod: a denial not yet scraped (every 30 seconds) is lost if the pod stops. A first run of the test lost one this way.
+
+`tests/alerting/blackbox-test.sh`, on 2 December 2026, on k3d (K3s v1.33.6, a single Ready node) with MetalLB 0.15.3 on the VIP `192.168.2.100`, Traefik 3.6.8 (chart 39.0.1, `traefik-helm/values.yaml`), `traefik/08-middlewares.yaml`, the IngressRoutes of ArgoCD, Prometheus and lumen-api, and the NetworkPolicies of `monitoring`. The certificates came from a test CA, not from Vault, and an nginx answering 401 stood in for lumen-api:
+
+| Real failure | Alerts that fired |
+|---|---|
+| The ArgoCD server scaled to 0 | `EndpointDown` for argocd |
+| The IngressRoute of Prometheus deleted | `EndpointDown` for prometheus |
+| lumen-api scaled to 0 | `LumenAPIEndpointDown` |
+| A copy of `airgap-tls` with 7 days left in `argocd` | `TLSCertificateExpiringSoon` for argocd |
+| Healthy, before and after | none of them, for these three hostnames |
+
+The stand-in could not come back at first: Kyverno refused its image from `docker.io` in `lumen`, and `LumenAPIEndpointDown` kept firing until it was let through by hand. Without its client certificate, the lumen-api probe fails (`tls: certificate required`). `BlackboxProbesAbsent` is covered by promtool tests only. Not tested: `blackbox-client-cert` from Vault PKI (the Secret was made by hand), the hostnames whose backend the test cluster lacks.
+
+Found while testing:
+- An `ipBlock` on the VIP does not let the exporter reach Traefik: kube-proxy rewrites the VIP to a Traefik pod before the NetworkPolicy is checked. The egress rule names the Traefik pods.
+- The Prometheus Operator only loaded the Probes after a restart; no cause found in its logs.
+- `copy-tls-secrets.sh` copied the whole Secret, `resourceVersion` included: `kubectl apply` refused to update an existing copy (`Conflict`). It now rebuilds each copy from the data, and covers `lumen`, `vault` and `chaos-mesh` too. Run on k3d: a copy with 7 days left in `lumen` was replaced.
 
 
 Found while testing: a pod that cannot be scheduled has no `Ready` condition, so the "not ready" alerts of Redis, Vault and PostgreSQL also look at the `Pending` phase.

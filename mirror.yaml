@@ -129,6 +129,8 @@ images:
     digest: sha256:cc07615932f01351d66e6220545905362ed64002bce81365e590e68e69719847
   - source: quay.io/prometheus/node-exporter:v1.8.2
     digest: sha256:1eabab826c9d9f0c534e4e8fa745445f743fef9aee276d561d12811edea74004
+  - source: quay.io/prometheus/blackbox-exporter:v0.29.1
+    digest: sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
   - source: quay.io/prometheus-operator/prometheus-operator:v0.80.0
     digest: sha256:5aac439dcaa0e9440f5ab85fc176b64ca8124f9c7b1f94cb30fb1161b0ba48c1
   - source: quay.io/prometheus-operator/prometheus-config-reloader:v0.80.0

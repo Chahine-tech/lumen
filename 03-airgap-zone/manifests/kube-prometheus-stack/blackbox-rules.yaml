@@ -1,0 +1,76 @@
+# Alerts on the public hostnames, probed from outside the applications
+# (issue #25). docs/runbooks/alerting.md
+#
+#   probe_*  blackbox exporter, through the Probes of blackbox/03-probes.yaml
+#            (job probe/monitoring/<Probe>)
+#
+# The probes see what the other alerts do not: Traefik, the MetalLB VIP,
+# a missing route, mTLS, and the certificate Traefik actually serves.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: blackbox
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator ruleSelector
+spec:
+  groups:
+    - name: blackbox
+      rules:
+        - alert: EndpointDown
+          expr: probe_success{job=~"probe/monitoring/public-endpoints.*"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            service: blackbox
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+            summary: A public endpoint does not answer as expected
+            description: >-
+              {{ $labels.instance }} fails its probe for 5 minutes.
+              Check: curl -kv {{ $labels.instance }}, then kubectl get ingressroute -A
+
+        # The probe goes through mTLS: lumen-api is out of reach for every
+        # client, whatever its pods report
+        - alert: LumenAPIEndpointDown
+          expr: probe_success{job="probe/monitoring/lumen-api"} == 0
+          for: 3m
+          labels:
+            severity: critical
+            service: blackbox
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+            summary: lumen-api cannot be reached through Traefik
+            description: >-
+              {{ $labels.instance }} fails its probe, with the mTLS client certificate, for 3 minutes.
+              Check: kubectl get pods -n lumen, then kubectl get ingressroute -n lumen
+
+        # The certificate served, not the Certificate resource: a stale copy
+        # of airgap-tls in one namespace can be served for every
+        # *.airgap.local host (measured on k3d)
+        - alert: TLSCertificateExpiringSoon
+          expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+          for: 10m
+          labels:
+            severity: warning
+            service: blackbox
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+            summary: A served certificate expires in less than 14 days
+            description: >-
+              The certificate served for {{ $labels.instance }} expires in
+              {{ $value | humanizeDuration }}. Check the copies of airgap-tls:
+              03-airgap-zone/scripts/copy-tls-secrets.sh
+
+        # No probe result: the exporter is down, not scraped, or the Probes
+        # are not loaded
+        - alert: BlackboxProbesAbsent
+          expr: absent(up{job=~"probe/.*"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+            service: blackbox
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+            summary: No blackbox probe result
+            description: The blackbox exporter is down or not scraped, or Prometheus has not loaded the Probes.

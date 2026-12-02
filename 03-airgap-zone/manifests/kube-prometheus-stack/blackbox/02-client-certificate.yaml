@@ -1,0 +1,21 @@
+# Client certificate of the blackbox exporter for the mTLS of lumen-api,
+# issued by Vault PKI like lumen-client-cert (traefik/19-client-certificate.yaml).
+# The Secret also carries ca.crt, the CA of *.airgap.local, which the
+# probes check the served certificates against.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: blackbox-client-cert
+  namespace: monitoring
+spec:
+  secretName: blackbox-client-tls
+  issuerRef:
+    name: vault-issuer
+    kind: ClusterIssuer
+  commonName: "blackbox.airgap.local"
+  dnsNames:
+    - "blackbox.airgap.local"
+  usages:
+    - client auth
+  duration: 8760h
+  renewBefore: 720h

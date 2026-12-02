@@ -1,0 +1,147 @@
+# Blackbox exporter: probes the public hostnames from outside the
+# applications, the way a browser reaches them (issue #25). Alerts in
+# ../blackbox-rules.yaml, targets in 03-probes.yaml.
+#
+# *.airgap.local is not in the cluster DNS (the lab resolves it in
+# /etc/hosts, role dns). The hostAliases below send every name to the
+# MetalLB VIP of Traefik (metallb_vip in 04-ansible/group_vars/all.yml):
+# a probe goes through the VIP, Traefik, its route and TLS, then the
+# backend.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+data:
+  blackbox.yml: |
+    modules:
+      # A health endpoint that answers 2xx
+      https_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          fail_if_not_ssl: true
+          no_follow_redirects: true
+          tls_config:
+            ca_file: /etc/blackbox/client/ca.crt
+      # A route behind authentication: 401 means Traefik, TLS and the route
+      # answered
+      https_401:
+        prober: http
+        timeout: 10s
+        http:
+          valid_status_codes: [401]
+          fail_if_not_ssl: true
+          no_follow_redirects: true
+          tls_config:
+            ca_file: /etc/blackbox/client/ca.crt
+      # lumen-api: mTLS at Traefik (TLSOption mtls), then the bearer token
+      # of the API. 401 means the client certificate was accepted and the
+      # API answered
+      https_mtls_401:
+        prober: http
+        timeout: 10s
+        http:
+          valid_status_codes: [401]
+          fail_if_not_ssl: true
+          no_follow_redirects: true
+          tls_config:
+            ca_file: /etc/blackbox/client/ca.crt
+            cert_file: /etc/blackbox/client/tls.crt
+            key_file: /etc/blackbox/client/tls.key
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: blackbox-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: blackbox-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blackbox-exporter
+    spec:
+      automountServiceAccountToken: false
+      hostAliases:
+        - ip: 192.168.2.100
+          hostnames:
+            - lumen-api.airgap.local
+            - vault.airgap.local
+            - argocd.airgap.local
+            - gitea.airgap.local
+            - grafana.airgap.local
+            - prometheus.airgap.local
+            - alertmanager.airgap.local
+            - traefik.airgap.local
+            - tempo.airgap.local
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: blackbox-exporter
+          image: 192.168.2.2:5000/prometheus/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
+          args:
+            - --config.file=/etc/blackbox/config/blackbox.yml
+          ports:
+            - name: http
+              containerPort: 9115
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/blackbox/config
+            - name: client
+              mountPath: /etc/blackbox/client
+      volumes:
+        - name: config
+          configMap:
+            name: blackbox-exporter
+        # Client certificate for lumen-api, and the CA of *.airgap.local
+        # (02-client-certificate.yaml)
+        - name: client
+          secret:
+            secretName: blackbox-client-tls
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: blackbox-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: blackbox-exporter
+  ports:
+    - name: http
+      port: 9115
+      targetPort: http
