@@ -52,11 +52,27 @@ falco:
     log_syslog: false
     stdout_output:
       enabled: true
+    # The chart sets append_output: [], which drops the default of Falco:
+    # the events had no pod and no namespace. Measured on Ubuntu 24.04
+    # (issue #25)
+    append_output:
+      - suggested_output: true
+      - match:
+          source: syscall
+        extra_fields:
+          - k8s.ns.name
+          - k8s.pod.name
+          - container.name
 
   # Init container: copy libk8smeta.so from plugin image into shared emptyDir
   # The Falco container then loads it from /plugins/libk8smeta.so
   # Note: sub-chart key = falco.extra.initContainers
   extra:
+    # Unbuffered output: without it, an event waited in the stdout buffer
+    # until more filled it (a lone shell reached the logs more than a minute
+    # later, on Ubuntu 24.04): nothing could ship it to Loki meanwhile
+    args:
+      - -U
     initContainers:
       - name: k8smeta-plugin-install
         image: 192.168.2.2:5000/falcosecurity/k8smeta-plugin:0.4.1
@@ -123,6 +139,13 @@ falco:
         enabled: false
       follow:
         enabled: false
+
+  # Scraped by Prometheus for the Falco alerts
+  # (kube-prometheus-stack/falco-rules.yaml, issue #25)
+  serviceMonitor:
+    create: true
+    labels:
+      release: kube-prometheus-stack
 
   # Metrics endpoint for Prometheus scraping
   metrics:

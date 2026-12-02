@@ -201,6 +201,19 @@ A blackbox exporter in `monitoring` probes each hostname of `airgap_domains` eve
 
 `TLSCertificateExpiringSoon` and `CertificateExpiringSoon` differ. cert-manager renews `airgap-tls` in `traefik`, and `CertificateExpiringSoon` watches that one. The other namespaces hold copies, refreshed by `03-airgap-zone/scripts/copy-tls-secrets.sh` only. Traefik pools the certificates of every route: measured on k3d, a copy with 7 days left in `argocd` alone was served for `argocd.airgap.local` and for `prometheus.airgap.local`. Run `copy-tls-secrets.sh`: it refreshes the copy of every namespace with a route on `airgap-tls`. Before issue #25 it skipped `lumen`, `vault` and `chaos-mesh`, and it could not update a copy that already existed (`kubectl apply` refused it with `Conflict`, measured on k3d): the copies on the cluster may be older than the Certificate.
 
+## Falco
+
+Prometheus scrapes the counter of each Falco rule (`falcosecurity_falco_rules_matches_total`, port 8765). The counter has no pod or namespace: they are in the event, in the logs of Falco (`output_fields`: `k8s.ns.name`, `k8s.pod.name`, `container.name`).
+
+| Alert | Means | Do |
+|---|---|---|
+| `FalcoCriticalEvent` | a rule of priority Critical or above matched in the last 15 minutes | `kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m \| grep '<rule>'`: which pod, which process, which file. Treat it as an intrusion until explained |
+| `FalcoShellInContainer` | a shell with a terminal was opened in a container in the last 15 minutes: `kubectl exec -it`, or `kubectl debug -it` on an image without a shell such as lumen-api | same logs, `grep 'Terminal shell'`: if nobody on the team did it, it is an intrusion |
+| `FalcoNotRunningOnAllNodes` | a node has no ready Falco pod for 10 minutes: nothing is detected there | `kubectl get pods -n falco -o wide` |
+| `FalcoMetricsAbsent` | no Falco metric for 15 minutes | Falco is down, or not scraped |
+
+The priority label of the counter is a number: 2 for Critical, 4 for Warning, 5 for Notice (Falco 0.43.0).
+
 ## Node disks
 
 | Alert | Means | Do |
@@ -305,6 +318,23 @@ Found while testing:
 - An `ipBlock` on the VIP does not let the exporter reach Traefik: kube-proxy rewrites the VIP to a Traefik pod before the NetworkPolicy is checked. The egress rule names the Traefik pods.
 - The Prometheus Operator only loaded the Probes after a restart; no cause found in its logs.
 - `copy-tls-secrets.sh` copied the whole Secret, `resourceVersion` included: `kubectl apply` refused to update an existing copy (`Conflict`). It now rebuilds each copy from the data, and covers `lumen`, `vault` and `chaos-mesh` too. Run on k3d: a copy with 7 days left in `lumen` was replaced.
+
+`tests/alerting/falco-test.sh`, on 2 December 2026, on an Ubuntu 24.04 VM (kernel 6.8, arm64, like the nodes of the lab) with K3s v1.33.6 and the Falco chart of this repository (`modern_ebpf`, the k8smeta plugin built as `docs/security.md` says). Prometheus ran in the k3d cluster and scraped that Falco through a port forwarded by the Mac. Falco does not start on k3d: the BPF verifier of the OrbStack kernel (7.2) rejects one of its programs.
+
+| Real detection | Alerts that fired |
+|---|---|
+| `kubectl debug -it` with a shell in a pod of `lumen` whose image has none | `FalcoShellInContainer` |
+| A binary copied into a container and run (`Drop and execute new binary in container`, Critical) | `FalcoCriticalEvent` |
+| Quiet, before and after | none of them |
+
+Each alert fired again within a minute of the event of the test, after clearing from an earlier run. `FalcoNotRunningOnAllNodes` and `FalcoMetricsAbsent` are covered by promtool tests only. Not tested: the lab, Alloy and Loki, and the noise of the workloads of lumen, which the VM did not run.
+
+Found while testing:
+- Falco was not scraped: no ServiceMonitor, and the NetworkPolicy of Prometheus did not open 8765.
+- The priority label of the counter is a number. An alert on `priority="Critical"` would never have fired.
+- Without `-U`, an event waited in the stdout buffer of Falco: a lone shell reached the logs more than a minute later, once other events filled the buffer.
+- The chart sets `append_output: []`: the events had no pod and no namespace. They now carry `k8s.ns.name`, `k8s.pod.name` and `container.name`.
+- A first run of the test passed its quiet step before Prometheus had evaluated the new rules, and then counted a shell opened by hand before the test. The test now waits for the rules to be evaluated.
 
 
 Found while testing: a pod that cannot be scheduled has no `Ready` condition, so the "not ready" alerts of Redis, Vault and PostgreSQL also look at the `Pending` phase.

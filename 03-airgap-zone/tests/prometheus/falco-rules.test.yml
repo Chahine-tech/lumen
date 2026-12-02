@@ -1,0 +1,94 @@
+# promtool unit tests for manifests/kube-prometheus-stack/falco-rules.yaml
+# Run: make test-alert-rules
+rule_files: [.rules/falco-rules.yml]
+evaluation_interval: 1m
+tests:
+  # Quiet: Warning and Notice detections that are not a shell, Falco on every node
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="falco",job="falco-metrics",instance="10.42.0.10:8765"}'
+        values: '1x40'
+      - series: 'falcosecurity_falco_rules_matches_total{priority="4",rule_name="Read sensitive file untrusted"}'
+        values: '0+1x40'
+      - series: 'kube_daemonset_status_desired_number_scheduled{namespace="falco",daemonset="falco"}'
+        values: '3x40'
+      - series: 'kube_daemonset_status_number_ready{namespace="falco",daemonset="falco"}'
+        values: '3x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: FalcoCriticalEvent, exp_alerts: []}
+      - {eval_time: 30m, alertname: FalcoShellInContainer, exp_alerts: []}
+      - {eval_time: 30m, alertname: FalcoNotRunningOnAllNodes, exp_alerts: []}
+      - {eval_time: 30m, alertname: FalcoMetricsAbsent, exp_alerts: []}
+
+  # A first shell creates the series at 1, a second one 25 minutes later
+  - interval: 1m
+    input_series:
+      - series: 'falcosecurity_falco_rules_matches_total{priority="5",rule_name="Terminal shell in container",source="syscall"}'
+        values: '_x9 1x25 2x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FalcoShellInContainer
+        exp_alerts:
+          - exp_labels: {severity: warning, service: falco, rule_name: Terminal shell in container}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+              summary: A shell was opened in a container
+              description: "Falco saw a shell with a terminal in a container in the last 15 minutes. Check: kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m | grep 'Terminal shell' (k8s.ns.name and k8s.pod.name in output_fields)"
+      - {eval_time: 30m, alertname: FalcoShellInContainer, exp_alerts: []}
+      - eval_time: 37m
+        alertname: FalcoShellInContainer
+        exp_alerts:
+          - exp_labels: {severity: warning, service: falco, rule_name: Terminal shell in container}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+              summary: A shell was opened in a container
+              description: "Falco saw a shell with a terminal in a container in the last 15 minutes. Check: kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m | grep 'Terminal shell' (k8s.ns.name and k8s.pod.name in output_fields)"
+      # Notice: not critical
+      - {eval_time: 10m, alertname: FalcoCriticalEvent, exp_alerts: []}
+
+  # A Critical detection (priority 2); an Error one (3) does not count
+  - interval: 1m
+    input_series:
+      - series: 'falcosecurity_falco_rules_matches_total{priority="2",rule_name="Drop and execute new binary in container",source="syscall"}'
+        values: '_x4 1x40'
+      - series: 'falcosecurity_falco_rules_matches_total{priority="3",rule_name="Some error rule",source="syscall"}'
+        values: '_x4 1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FalcoCriticalEvent
+        exp_alerts:
+          - exp_labels: {severity: critical, service: falco, rule_name: Drop and execute new binary in container, priority: '2'}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+              summary: Falco raised a critical detection
+              description: "The Falco rule \"Drop and execute new binary in container\" matched in the last 15 minutes. Check: kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m | grep 'Drop and execute new binary in container'"
+      - {eval_time: 25m, alertname: FalcoCriticalEvent, exp_alerts: []}
+
+  # Falco missing on one node, then not scraped at all
+  - interval: 1m
+    input_series:
+      - series: 'kube_daemonset_status_desired_number_scheduled{namespace="falco",daemonset="falco"}'
+        values: '3x40'
+      - series: 'kube_daemonset_status_number_ready{namespace="falco",daemonset="falco"}'
+        values: '3x4 2x35'
+      - series: 'up{namespace="falco",job="falco-metrics",instance="10.42.0.10:8765"}'
+        values: '1x4'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: FalcoNotRunningOnAllNodes, exp_alerts: []}
+      - eval_time: 16m
+        alertname: FalcoNotRunningOnAllNodes
+        exp_alerts:
+          - exp_labels: {severity: warning, service: falco, namespace: falco, daemonset: falco}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+              summary: Falco is not ready on every node
+              description: '1 node(s) have no ready Falco pod for 10 minutes: nothing is detected there. Check: kubectl get pods -n falco -o wide'
+      - {eval_time: 15m, alertname: FalcoMetricsAbsent, exp_alerts: []}
+      - eval_time: 25m
+        alertname: FalcoMetricsAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, service: falco}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+              summary: No Falco metrics
+              description: Falco is down, or Prometheus does not scrape it. No Falco alert can fire.
