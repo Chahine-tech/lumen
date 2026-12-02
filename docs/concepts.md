@@ -677,6 +677,14 @@ delay:
 ```
 What it tests: does lumen-api handle timeouts correctly? Do circuit breakers work?
 
+**NetworkChaos partition** (`04-networkchaos-redis-partition.yaml`, `05-networkchaos-postgres-partition.yaml`):
+```yaml
+action: partition
+direction: to      # from the lumen-api pods to Redis, or to lumen-db
+duration: "3m"
+```
+What it tests: the probes of lumen-api (`/livez`, `/readyz`) do not depend on Redis or PostgreSQL, so a cut dependency must not restart the API pods or take them out of the Service. `03-airgap-zone/tests/chaos/dependency-cut-test.sh` checks it, with a check from inside an API pod that the dependency really is cut (issue #16).
+
 ### How Chaos Mesh injects failures
 
 Chaos Mesh uses a **DaemonSet** (`chaos-daemon`) on each node with privileges to manipulate Linux network namespaces and kill processes. When you `kubectl apply` an experiment:
