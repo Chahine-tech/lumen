@@ -37,6 +37,12 @@ crds:
 
 admissionController:
   replicas: 1
+  # Metrics for the Kyverno alerts (kube-prometheus-stack/kyverno-rules.yaml,
+  # issue #25), port 8000
+  serviceMonitor:
+    enabled: true
+    additionalLabels:
+      release: kube-prometheus-stack
   # Images pinned to their digest (mirror.yaml): the chart has no digest
   # field, the tag carries it (it is not reused in labels)
   initContainer:

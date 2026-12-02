@@ -168,6 +168,35 @@ The certificates of hosts outside the cluster (`infra-ca.sh server`: the transit
 | `RolloutFailed` | a rollout is in phase `Abort`, `Error` or `Timeout` | `kubectl argo rollouts get rollout -n <namespace> <name>`. An aborted canary leaves the stable version serving: fix and release again, or [release-v1.7.0, Rollback](release-v1.7.0.md#rollback) |
 | `ArgoCDMetricsAbsent`, `RolloutMetricsAbsent` | no metrics for 15 minutes | the controller is down, or not scraped |
 
+## Vault Secrets Operator
+
+| Alert | Means | Do |
+|---|---|---|
+| `VSOVaultRequestsFailing` | Vault requests of VSO fail for 10 minutes: a login or a read refused, or Vault unreachable | `kubectl get vaultstaticsecret -A`: the conditions of the one that is not `Ready` give Vault's answer. A refused login: the Vault role and its bound service account. A refused read: the Vault policy |
+| `VSOMetricsAbsent` | no VSO metric for 15 minutes | `kubectl get pods -n vault-secrets-operator` |
+
+The Secrets already synced stay while VSO fails: applications keep running, but rotated credentials do not reach them.
+
+## Kyverno
+
+| Alert | Means | Do |
+|---|---|---|
+| `KyvernoAdmissionControllerDown` | no admission controller for 5 minutes: no policy is enforced, image signatures included | `kubectl get pods -n kyverno`, then its events and logs. Critical because of the signatures: see below |
+| `KyvernoRequestDenied` | a request was denied in the last 15 minutes | `kubectl get events -n default --field-selector reason=PolicyViolation`: the events of cluster-wide policies are in `default`. A deployment blocked shows up in ArgoCD as a failed sync |
+| `KyvernoPolicyError` | a rule could not be evaluated in the last 15 minutes | same events. For `verify-lumen-api-signature`: Kyverno cannot fetch the signature from the registry |
+| `KyvernoMetricsAbsent` | no Kyverno metric for 15 minutes | the admission controller is down, or not scraped |
+
+`verify-lumen-api-signature` has `failurePolicy: Fail`, yet it does not protect against a Kyverno that is down. Measured on k3d (Kyverno 1.18.1, 2 December 2026): with Kyverno scaled to 0, its `Fail` webhooks were gone, and a Pod with a lumen-api image whose signature cannot be checked was admitted. A crash or the loss of its node was not measured.
+
+## Node disks
+
+| Alert | Means | Do |
+|---|---|---|
+| `NodeDiskUsageHigh` | a node filesystem is more than 80% full for 15 minutes | `multipass exec <node> -- sudo du -xh --max-depth=2 / \| sort -h \| tail`. Usual suspects: `/var/lib/rancher/k3s` (images, volumes) and, on node-1, `/var/lib/registry` |
+| `NodeDiskPressure` | the kubelet reports `DiskPressure`: it evicts pods | free space first, then `kubectl get pods -A --field-selector status.phase=Failed` for the evicted pods |
+
+The volumes are `local-path` directories on the disk of their node, with no size limit: a volume fills when its node fills. kubelet reports the size and usage of the node disk for each of them, so the default `KubePersistentVolumeFillingUp` fires for every volume of a full node at once. The defaults `NodeFilesystemSpaceFillingUp` and `NodeFilesystemAlmostOutOfSpace` still apply, below 15% and 5% left.
+
 ## Tested
 
 On 18 November 2026, on k3d (K3s v1.33.6, 3 nodes), with the chart and values of
@@ -228,6 +257,24 @@ certificate from `infra-ca.sh server`.
 `ArgoCDSyncFailed` for the very first failure of an application, whose counter appears at 1, and the absent metrics alerts are covered by promtool tests only.
 
 Found while testing, in the NetworkPolicies of `main`: Prometheus could reach neither the ArgoCD application controller (8082) nor the kubelets (10250). The application metrics were missing, and so were the container and volume metrics, while `KubeletDown` fired all the time.
+
+`tests/alerting/vso-kyverno-test.sh`, on 2 December 2026, on k3d (K3s v1.33.6, a single Ready node), with the VSO and Kyverno charts of this repository, the policies of `kyverno-policies/`, a Vault in dev mode and the NetworkPolicies of `monitoring`, `vault-secrets-operator` and `kyverno`. The registry `192.168.2.2:5000` was unreachable from the cluster:
+
+| Real failure | Alerts that fired |
+|---|---|
+| A VaultStaticSecret on a path its Vault role cannot read | `VSOVaultRequestsFailing` |
+| A Pod with an image from `docker.io` in `default` | `KyvernoRequestDenied` |
+| A lumen-api Pod whose signature cannot be fetched | `KyvernoPolicyError`, `KyvernoRequestDenied` |
+| The admission controller scaled to 0 | `KyvernoAdmissionControllerDown` |
+| Healthy, before and after | none of them |
+
+A Vault login refused (the Vault service account without `system:auth-delegator`) also raised the VSO error counter, by hand before the test. `VSOMetricsAbsent` and `KyvernoMetricsAbsent` are covered by promtool tests only, and so are `NodeDiskUsageHigh` and `NodeDiskPressure`: the test cluster has no node-exporter, and filling a disk was not tried.
+
+Found while testing:
+- Neither VSO nor Kyverno was scraped: their ServiceMonitors were disabled, and the NetworkPolicy of Prometheus opened neither 8443 nor 8000.
+- `controller_runtime_reconcile_errors_total` of VSO stays at 0 while a secret cannot be synced: VSO requeues instead of returning an error. The alert uses the Vault client counters.
+- A request denied by a `ValidatingPolicy` is counted in `kyverno_admission_requests_total` only, not in `kyverno_policy_results_total`.
+- The Kyverno counters live in the memory of the pod: a denial not yet scraped (every 30 seconds) is lost if the pod stops. A first run of the test lost one this way.
 
 
 Found while testing: a pod that cannot be scheduled has no `Ready` condition, so the "not ready" alerts of Redis, Vault and PostgreSQL also look at the `Pending` phase.

@@ -1,0 +1,84 @@
+# Alerts on Kyverno (issue #25). docs/runbooks/alerting.md
+#
+#   kyverno_*  admission controller (ServiceMonitor of its chart)
+#   kube_deployment_status_replicas_available  kube-state-metrics
+#
+# A request denied by a ValidatingPolicy is counted in
+# kyverno_admission_requests_total only, not in kyverno_policy_results_total
+# (measured with Kyverno 1.18.1). Both counters appear at 1.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kyverno
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator ruleSelector
+spec:
+  groups:
+    - name: kyverno
+      rules:
+        # While Kyverno is down, nothing is checked. The lumen-* policies
+        # have failurePolicy Ignore. verify-lumen-api-signature has Fail, but
+        # measured on k3d: with Kyverno scaled to 0, its Fail webhooks were
+        # gone, and a lumen-api image whose signature cannot be checked was
+        # admitted
+        - alert: KyvernoAdmissionControllerDown
+          expr: kube_deployment_status_replicas_available{namespace="kyverno", deployment="kyverno-admission-controller"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            service: kyverno
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+            summary: The Kyverno admission controller is down
+            description: >-
+              No admission controller has been available for 5 minutes: no policy is enforced,
+              image signatures included. Check: kubectl get pods -n kyverno
+
+        # A request denied: a deployment blocked, or someone trying what the
+        # policies forbid. The second branch counts a series that did not
+        # exist 15 minutes ago, which increase() does not see
+        - alert: KyvernoRequestDenied
+          expr: |
+            sum by (resource_namespace, resource_kind) (increase(kyverno_admission_requests_total{request_allowed="false"}[15m])) > 0
+              or (sum by (resource_namespace, resource_kind) (kyverno_admission_requests_total{request_allowed="false"})
+                  unless sum by (resource_namespace, resource_kind) (kyverno_admission_requests_total{request_allowed="false"} offset 15m))
+          labels:
+            severity: warning
+            service: kyverno
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+            summary: Kyverno denied a request
+            description: >-
+              A {{ $labels.resource_kind }} in {{ $labels.resource_namespace }} was denied in the last 15 minutes.
+              Check: kubectl get events -n default --field-selector reason=PolicyViolation
+              (the events of cluster-wide policies are in default)
+
+        # A rule that could not be evaluated: for verify-lumen-api-signature,
+        # a signature that could not be fetched from the registry
+        - alert: KyvernoPolicyError
+          expr: |
+            sum by (policy_name, rule_name, resource_namespace) (increase(kyverno_policy_results_total{rule_result="error"}[15m])) > 0
+              or (sum by (policy_name, rule_name, resource_namespace) (kyverno_policy_results_total{rule_result="error"})
+                  unless sum by (policy_name, rule_name, resource_namespace) (kyverno_policy_results_total{rule_result="error"} offset 15m))
+          labels:
+            severity: warning
+            service: kyverno
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+            summary: A Kyverno rule failed to evaluate
+            description: >-
+              The rule {{ $labels.rule_name }} of {{ $labels.policy_name }} returned an error in the last
+              15 minutes, for a resource in {{ $labels.resource_namespace }}.
+              Check: kubectl get events -n default --field-selector reason=PolicyViolation
+
+        - alert: KyvernoMetricsAbsent
+          expr: absent(kyverno_info)
+          for: 15m
+          labels:
+            severity: warning
+            service: kyverno
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+            summary: No Kyverno metrics
+            description: The admission controller is down, or Prometheus does not scrape it.

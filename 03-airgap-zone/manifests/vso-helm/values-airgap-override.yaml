@@ -14,3 +14,12 @@ controller:
   # No default VaultConnection or VaultAuth: each namespace declares its
   # own, with the CA of Vault's listener (issue #5). (The defaults were
   # nested under controller, where the chart does not read them.)
+
+# Metrics for the VSO alerts (kube-prometheus-stack/vso-rules.yaml, issue
+# #25). Scraped through kube-rbac-proxy on 8443: the Prometheus service
+# account may GET /metrics (ClusterRole of kube-prometheus-stack)
+telemetry:
+  serviceMonitor:
+    enabled: true
+    selectors:
+      release: kube-prometheus-stack
