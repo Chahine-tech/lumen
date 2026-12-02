@@ -143,6 +143,8 @@ spec:
         - protocol: TCP
           port: 9115  # Blackbox exporter (issue #25)
         - protocol: TCP
+          port: 8765  # Falco (issue #25)
+        - protocol: TCP
           port: 8000  # Kyverno admission controller (issue #25)
         - protocol: TCP
           port: 8443  # Vault Secrets Operator, behind kube-rbac-proxy (issue #25)

@@ -1,0 +1,82 @@
+# Alerts on Falco detections (issue #25). docs/runbooks/alerting.md
+#
+#   falcosecurity_falco_rules_matches_total  Falco (ServiceMonitor of its chart)
+#
+# One counter per Falco rule, created at its first match (so it appears at
+# 1: the second branch of each alert counts a series that is new). Its
+# priority label is a number, measured with Falco 0.43.0: 2 for Critical,
+# 4 for Warning, 5 for Notice; 0 and 1, Emergency and Alert, follow the order
+# of Falco and were not seen. The counter has no pod or namespace: the
+# event has them, in the logs of Falco.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: falco
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator ruleSelector
+spec:
+  groups:
+    - name: falco
+      rules:
+        # Critical and above: Emergency, Alert, Critical
+        - alert: FalcoCriticalEvent
+          expr: |
+            sum by (rule_name, priority) (increase(falcosecurity_falco_rules_matches_total{priority=~"0|1|2"}[15m])) > 0
+              or (sum by (rule_name, priority) (falcosecurity_falco_rules_matches_total{priority=~"0|1|2"})
+                  unless sum by (rule_name, priority) (falcosecurity_falco_rules_matches_total{priority=~"0|1|2"} offset 15m))
+          labels:
+            severity: critical
+            service: falco
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+            summary: Falco raised a critical detection
+            description: >-
+              The Falco rule "{{ $labels.rule_name }}" matched in the last 15 minutes.
+              Check: kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m | grep '{{ $labels.rule_name }}'
+
+        # A shell with a terminal in a container: kubectl exec -it, or
+        # kubectl debug -it on an image without a shell (lumen-api). Notice
+        # for Falco, worth a look here
+        - alert: FalcoShellInContainer
+          expr: |
+            sum by (rule_name) (increase(falcosecurity_falco_rules_matches_total{rule_name="Terminal shell in container"}[15m])) > 0
+              or (sum by (rule_name) (falcosecurity_falco_rules_matches_total{rule_name="Terminal shell in container"})
+                  unless sum by (rule_name) (falcosecurity_falco_rules_matches_total{rule_name="Terminal shell in container"} offset 15m))
+          labels:
+            severity: warning
+            service: falco
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+            summary: A shell was opened in a container
+            description: >-
+              Falco saw a shell with a terminal in a container in the last 15 minutes.
+              Check: kubectl logs -n falco -l app.kubernetes.io/name=falco --since=20m | grep 'Terminal shell'
+              (k8s.ns.name and k8s.pod.name in output_fields)
+
+        # A node where Falco does not run is not watched
+        - alert: FalcoNotRunningOnAllNodes
+          expr: |
+            kube_daemonset_status_desired_number_scheduled{namespace="falco", daemonset="falco"}
+              - kube_daemonset_status_number_ready{namespace="falco", daemonset="falco"} > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: falco
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+            summary: Falco is not ready on every node
+            description: >-
+              {{ $value }} node(s) have no ready Falco pod for 10 minutes: nothing is detected there.
+              Check: kubectl get pods -n falco -o wide
+
+        - alert: FalcoMetricsAbsent
+          expr: absent(up{namespace="falco"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+            service: falco
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#falco
+            summary: No Falco metrics
+            description: Falco is down, or Prometheus does not scrape it. No Falco alert can fire.
