@@ -1,0 +1,95 @@
+# promtool unit tests for manifests/kube-prometheus-stack/kyverno-rules.yaml
+# Run: make test-alert-rules
+rule_files: [.rules/kyverno-rules.yml]
+evaluation_interval: 1m
+tests:
+  # Healthy: requests allowed, nothing fires
+  - interval: 1m
+    input_series:
+      - series: 'kyverno_info{version="v1.18.1"}'
+        values: '1x40'
+      - series: 'kube_deployment_status_replicas_available{namespace="kyverno",deployment="kyverno-admission-controller"}'
+        values: '1x40'
+      - series: 'kyverno_admission_requests_total{request_allowed="true",resource_namespace="lumen",resource_kind="Pod"}'
+        values: '0+3x40'
+      - series: 'kyverno_policy_results_total{rule_result="pass",policy_name="verify-lumen-api-signature",rule_name="check-cosign-signature",resource_namespace="lumen"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: KyvernoAdmissionControllerDown, exp_alerts: []}
+      - {eval_time: 30m, alertname: KyvernoRequestDenied, exp_alerts: []}
+      - {eval_time: 30m, alertname: KyvernoPolicyError, exp_alerts: []}
+      - {eval_time: 30m, alertname: KyvernoMetricsAbsent, exp_alerts: []}
+
+  # The admission controller down
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="kyverno",deployment="kyverno-admission-controller"}'
+        values: '1x4 0x20'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: KyvernoAdmissionControllerDown, exp_alerts: []}
+      - eval_time: 12m
+        alertname: KyvernoAdmissionControllerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, service: kyverno, namespace: kyverno, deployment: kyverno-admission-controller}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+              summary: The Kyverno admission controller is down
+              description: 'No admission controller has been available for 5 minutes: no policy is enforced, image signatures included. Check: kubectl get pods -n kyverno'
+
+  # A request denied, then another one; the first denial creates the series
+  # at 1, which increase() alone does not see
+  - interval: 1m
+    input_series:
+      - series: 'kyverno_admission_requests_total{request_allowed="false",resource_namespace="default",resource_kind="Pod",request_webhook="ValidatingWebhookConfiguration"}'
+        values: '_x9 1x20 2x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KyvernoRequestDenied
+        exp_alerts:
+          - exp_labels: {severity: warning, service: kyverno, resource_namespace: default, resource_kind: Pod}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+              summary: Kyverno denied a request
+              description: 'A Pod in default was denied in the last 15 minutes. Check: kubectl get events -n default --field-selector reason=PolicyViolation (the events of cluster-wide policies are in default)'
+      - {eval_time: 26m, alertname: KyvernoRequestDenied, exp_alerts: []}
+      - eval_time: 32m
+        alertname: KyvernoRequestDenied
+        exp_alerts:
+          - exp_labels: {severity: warning, service: kyverno, resource_namespace: default, resource_kind: Pod}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+              summary: Kyverno denied a request
+              description: 'A Pod in default was denied in the last 15 minutes. Check: kubectl get events -n default --field-selector reason=PolicyViolation (the events of cluster-wide policies are in default)'
+      - {eval_time: 50m, alertname: KyvernoRequestDenied, exp_alerts: []}
+
+  # A signature that could not be fetched
+  - interval: 1m
+    input_series:
+      - series: 'kyverno_policy_results_total{rule_result="error",policy_name="verify-lumen-api-signature",rule_name="check-cosign-signature",resource_namespace="lumen",resource_kind="Pod"}'
+        values: '_x4 1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KyvernoPolicyError
+        exp_alerts:
+          - exp_labels: {severity: warning, service: kyverno, policy_name: verify-lumen-api-signature, rule_name: check-cosign-signature, resource_namespace: lumen}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+              summary: A Kyverno rule failed to evaluate
+              description: 'The rule check-cosign-signature of verify-lumen-api-signature returned an error in the last 15 minutes, for a resource in lumen. Check: kubectl get events -n default --field-selector reason=PolicyViolation'
+      - {eval_time: 25m, alertname: KyvernoPolicyError, exp_alerts: []}
+
+  # Not scraped
+  - interval: 1m
+    input_series:
+      - series: 'kyverno_info{version="v1.18.1"}'
+        values: '1x5'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: KyvernoMetricsAbsent, exp_alerts: []}
+      - eval_time: 25m
+        alertname: KyvernoMetricsAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, service: kyverno}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#kyverno
+              summary: No Kyverno metrics
+              description: The admission controller is down, or Prometheus does not scrape it.

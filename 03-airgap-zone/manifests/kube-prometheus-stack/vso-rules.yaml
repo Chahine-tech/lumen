@@ -1,0 +1,46 @@
+# Alerts on the Vault Secrets Operator (issue #25). docs/runbooks/alerting.md
+#
+#   vso_*  VSO controller, through kube-rbac-proxy (ServiceMonitor of its chart)
+#
+# controller_runtime_reconcile_errors_total stays at 0 while a secret cannot
+# be synced: VSO requeues the resource instead of returning an error. The
+# Vault client counters are what moves.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: vso
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator ruleSelector
+spec:
+  groups:
+    - name: vso
+      rules:
+        # A login or a read refused by Vault, or Vault unreachable. The
+        # Kubernetes Secrets already synced stay, but they are no longer
+        # updated. A single failed request is over within the 5 minutes
+        # window, before the 10 minutes have passed
+        - alert: VSOVaultRequestsFailing
+          expr: sum by (vault_connection, operation) (rate(vso_client_operations_errors_total[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: vso
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#vault-secrets-operator
+            summary: VSO cannot sync secrets from Vault
+            description: >-
+              Vault requests of the operation {{ $labels.operation }} fail for 10 minutes,
+              through the VaultConnection {{ $labels.vault_connection }}.
+              Check: kubectl get vaultstaticsecret -A, then the conditions of the one that is not Ready
+
+        - alert: VSOMetricsAbsent
+          expr: absent(vso_build_info)
+          for: 15m
+          labels:
+            severity: warning
+            service: vso
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#vault-secrets-operator
+            summary: No Vault Secrets Operator metrics
+            description: The operator is down, or Prometheus does not scrape it.

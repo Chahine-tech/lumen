@@ -1,0 +1,58 @@
+# Alerts on node disks (issue #25). docs/runbooks/alerting.md
+#
+#   node_filesystem_*           node-exporter
+#   kube_node_status_condition  kube-state-metrics
+#
+# The volumes of lumen come from local-path (no storageClassName, the K3s
+# default): a directory on the disk of the node, with no size limit. kubelet
+# reports the size and usage of that disk for each of them, not of the claim
+# (measured on k3d: 33 GB used out of 225 GB for a claim of 100 Mi). So a
+# volume fills when its node fills, and these alerts watch the nodes. The
+# registry writes to /var/lib/registry on node-1, the same disk.
+#
+# The defaults of kube-prometheus-stack fire below 15% left with a fill
+# predicted within a day (NodeFilesystemSpaceFillingUp), and below 5%
+# (NodeFilesystemAlmostOutOfSpace, after 30 minutes). Below 5% the kubelet
+# already evicts pods: evictionHard nodefs.available 5%, read from the
+# kubelet of K3s v1.33.6 on k3d. The Ansible roles set no eviction argument.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: node-disk
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator ruleSelector
+spec:
+  groups:
+    - name: node-disk
+      rules:
+        # Early enough to clean up or grow the disk, before the kubelet acts
+        - alert: NodeDiskUsageHigh
+          expr: |
+            (1 - node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""}
+                 / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""}) * 100 > 80
+              and node_filesystem_readonly{job="node-exporter",fstype!="",mountpoint!=""} == 0
+          for: 15m
+          labels:
+            severity: warning
+            service: nodes
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#node-disks
+            summary: A node disk is more than 80% full
+            description: >-
+              {{ $labels.mountpoint }} on {{ $labels.instance }} is {{ printf "%.0f" $value }}% full for
+              15 minutes. Its volumes (local-path) and, on node-1, the registry fill with it.
+
+        # The kubelet evicts pods and refuses new ones on this node
+        - alert: NodeDiskPressure
+          expr: kube_node_status_condition{condition="DiskPressure", status="true"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            service: nodes
+          annotations:
+            runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#node-disks
+            summary: A node is under disk pressure
+            description: >-
+              {{ $labels.node }} reports DiskPressure for 2 minutes: the kubelet evicts pods from it.
+              Check: kubectl describe node {{ $labels.node }}

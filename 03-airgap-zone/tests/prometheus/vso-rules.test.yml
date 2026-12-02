@@ -1,0 +1,62 @@
+# promtool unit tests for manifests/kube-prometheus-stack/vso-rules.yaml
+# Run: make test-alert-rules
+rule_files: [.rules/vso-rules.yml]
+evaluation_interval: 1m
+tests:
+  # Healthy: requests succeed, nothing fires
+  - interval: 1m
+    input_series:
+      - series: 'vso_build_info{version="1.3.0"}'
+        values: '1x40'
+      - series: 'vso_client_operations_errors_total{vault_connection="lumen/vault",operation="read"}'
+        values: '0x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: VSOVaultRequestsFailing, exp_alerts: []}
+      - {eval_time: 30m, alertname: VSOMetricsAbsent, exp_alerts: []}
+
+  # One failed request: over before the 10 minutes
+  - interval: 1m
+    input_series:
+      - series: 'vso_build_info{version="1.3.0"}'
+        values: '1x40'
+      - series: 'vso_client_operations_errors_total{vault_connection="lumen/vault",operation="read"}'
+        values: '0x9 1x30'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: VSOVaultRequestsFailing, exp_alerts: []}
+      - {eval_time: 20m, alertname: VSOVaultRequestsFailing, exp_alerts: []}
+
+  # Logins refused for 20 minutes, from a series that appears with errors
+  # already counted, then fixed
+  - interval: 1m
+    input_series:
+      - series: 'vso_build_info{version="1.3.0"}'
+        values: '1x60'
+      - series: 'vso_client_operations_errors_total{vault_connection="lumen/vault",operation="login"}'
+        values: '_x5 3+2x20 43x35'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: VSOVaultRequestsFailing, exp_alerts: []}
+      - eval_time: 20m
+        alertname: VSOVaultRequestsFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, service: vso, vault_connection: lumen/vault, operation: login}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#vault-secrets-operator
+              summary: VSO cannot sync secrets from Vault
+              description: 'Vault requests of the operation login fail for 10 minutes, through the VaultConnection lumen/vault. Check: kubectl get vaultstaticsecret -A, then the conditions of the one that is not Ready'
+      - {eval_time: 35m, alertname: VSOVaultRequestsFailing, exp_alerts: []}
+
+  # Not scraped
+  - interval: 1m
+    input_series:
+      - series: 'vso_build_info{version="1.3.0"}'
+        values: '1x5'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: VSOMetricsAbsent, exp_alerts: []}
+      - eval_time: 25m
+        alertname: VSOMetricsAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, service: vso}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#vault-secrets-operator
+              summary: No Vault Secrets Operator metrics
+              description: The operator is down, or Prometheus does not scrape it.

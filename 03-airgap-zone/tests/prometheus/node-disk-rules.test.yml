@@ -1,0 +1,61 @@
+# promtool unit tests for manifests/kube-prometheus-stack/node-disk-rules.yaml
+# Run: make test-alert-rules
+rule_files: [.rules/node-disk-rules.yml]
+evaluation_interval: 1m
+tests:
+  # 70% full, no pressure: nothing fires
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '30x40'
+      - series: 'node_filesystem_size_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '100x40'
+      - series: 'node_filesystem_readonly{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '0x40'
+      - series: 'kube_node_status_condition{node="node-1",condition="DiskPressure",status="true"}'
+        values: '0x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: NodeDiskPressure, exp_alerts: []}
+
+  # 85% full from minute 5; a read-only filesystem as full does not count
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '30x4 15x40'
+      - series: 'node_filesystem_size_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '100x45'
+      - series: 'node_filesystem_readonly{job="node-exporter",instance="192.168.2.2:9100",fstype="ext4",mountpoint="/"}'
+        values: '0x45'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="squashfs",mountpoint="/snap/core"}'
+        values: '0x45'
+      - series: 'node_filesystem_size_bytes{job="node-exporter",instance="192.168.2.2:9100",fstype="squashfs",mountpoint="/snap/core"}'
+        values: '100x45'
+      - series: 'node_filesystem_readonly{job="node-exporter",instance="192.168.2.2:9100",fstype="squashfs",mountpoint="/snap/core"}'
+        values: '1x45'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: NodeDiskUsageHigh, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NodeDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, service: nodes, job: node-exporter, instance: '192.168.2.2:9100', fstype: ext4, mountpoint: /}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#node-disks
+              summary: A node disk is more than 80% full
+              description: '/ on 192.168.2.2:9100 is 85% full for 15 minutes. Its volumes (local-path) and, on node-1, the registry fill with it.'
+
+  # Disk pressure
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{node="node-2",condition="DiskPressure",status="true"}'
+        values: '0x4 1x20'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: NodeDiskPressure, exp_alerts: []}
+      - eval_time: 8m
+        alertname: NodeDiskPressure
+        exp_alerts:
+          - exp_labels: {severity: critical, service: nodes, node: node-2, condition: DiskPressure, status: 'true'}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#node-disks
+              summary: A node is under disk pressure
+              description: 'node-2 reports DiskPressure for 2 minutes: the kubelet evicts pods from it. Check: kubectl describe node node-2'
