@@ -1,0 +1,65 @@
+# The public hostnames (airgap_domains in 04-ansible/group_vars/all.yml),
+# each on an endpoint that needs no credentials. chaos-mesh.airgap.local has
+# an IngressRoute but is not one of them: the lab does not resolve it.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: public-endpoints
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack  # required by the Prometheus Operator probeSelector
+spec:
+  interval: 30s
+  module: https_2xx
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - https://gitea.airgap.local/api/healthz
+        - https://argocd.airgap.local/healthz
+        - https://grafana.airgap.local/api/health
+        - https://prometheus.airgap.local/-/healthy
+        - https://alertmanager.airgap.local/-/healthy
+        - https://tempo.airgap.local/ready
+        # 200 from an unsealed pod, active or standby; 503 when sealed
+        - https://vault.airgap.local/v1/sys/health?standbyok=true
+
+---
+# Behind authentication: the probe stops at the 401
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: public-endpoints-auth
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  module: https_401
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        # dashboard-auth (basic auth)
+        - https://traefik.airgap.local/dashboard/
+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: lumen-api
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  module: https_mtls_401
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        # A route of the API: every one but the kubelet probes needs a token
+        - https://lumen-api.airgap.local/health

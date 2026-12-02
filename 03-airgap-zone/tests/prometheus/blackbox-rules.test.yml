@@ -1,0 +1,82 @@
+# promtool unit tests for manifests/kube-prometheus-stack/blackbox-rules.yaml
+# Run: make test-alert-rules
+rule_files: [.rules/blackbox-rules.yml]
+evaluation_interval: 1m
+tests:
+  # Healthy: every probe succeeds, certificates valid for 300 days
+  - interval: 1m
+    input_series:
+      - series: 'up{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '1x40'
+      - series: 'probe_success{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '1x40'
+      - series: 'probe_success{job="probe/monitoring/lumen-api",instance="https://lumen-api.airgap.local/health"}'
+        values: '1x40'
+      - series: 'probe_ssl_earliest_cert_expiry{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '25920000x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: EndpointDown, exp_alerts: []}
+      - {eval_time: 30m, alertname: LumenAPIEndpointDown, exp_alerts: []}
+      - {eval_time: 30m, alertname: TLSCertificateExpiringSoon, exp_alerts: []}
+      - {eval_time: 30m, alertname: BlackboxProbesAbsent, exp_alerts: []}
+
+  # A dashboard down, then lumen-api down: each alert keeps to its own probe
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '1x4 0x20'
+      - series: 'probe_success{job="probe/monitoring/lumen-api",instance="https://lumen-api.airgap.local/health"}'
+        values: '1x14 0x20'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: EndpointDown, exp_alerts: []}
+      - eval_time: 11m
+        alertname: EndpointDown
+        exp_alerts:
+          - exp_labels: {severity: warning, service: blackbox, job: probe/monitoring/public-endpoints, instance: 'https://argocd.airgap.local/healthz'}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+              summary: A public endpoint does not answer as expected
+              description: 'https://argocd.airgap.local/healthz fails its probe for 5 minutes. Check: curl -kv https://argocd.airgap.local/healthz, then kubectl get ingressroute -A'
+      - {eval_time: 11m, alertname: LumenAPIEndpointDown, exp_alerts: []}
+      - eval_time: 19m
+        alertname: LumenAPIEndpointDown
+        exp_alerts:
+          - exp_labels: {severity: critical, service: blackbox, job: probe/monitoring/lumen-api, instance: 'https://lumen-api.airgap.local/health'}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+              summary: lumen-api cannot be reached through Traefik
+              description: 'https://lumen-api.airgap.local/health fails its probe, with the mTLS client certificate, for 3 minutes. Check: kubectl get pods -n lumen, then kubectl get ingressroute -n lumen'
+
+  # A certificate served with 10 days left; another with 20
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '864000x30'
+      - series: 'probe_ssl_earliest_cert_expiry{job="probe/monitoring/public-endpoints",instance="https://prometheus.airgap.local/-/healthy"}'
+        values: '1728000x30'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TLSCertificateExpiringSoon, exp_alerts: []}
+      - eval_time: 12m
+        alertname: TLSCertificateExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, service: blackbox, job: probe/monitoring/public-endpoints, instance: 'https://argocd.airgap.local/healthz'}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+              summary: A served certificate expires in less than 14 days
+              description: 'The certificate served for https://argocd.airgap.local/healthz expires in 9d 23h 48m 0s. Check the copies of airgap-tls: 03-airgap-zone/scripts/copy-tls-secrets.sh'
+
+  # The exporter unreachable
+  - interval: 1m
+    input_series:
+      - series: 'up{job="probe/monitoring/public-endpoints",instance="https://argocd.airgap.local/healthz"}'
+        values: '1x4 0x30'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: BlackboxProbesAbsent, exp_alerts: []}
+      - eval_time: 16m
+        alertname: BlackboxProbesAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, service: blackbox}
+            exp_annotations:
+              runbook_url: https://gitea.airgap.local/lumen/lumen/src/branch/main/docs/runbooks/alerting.md#public-endpoints
+              summary: No blackbox probe result
+              description: The blackbox exporter is down or not scraped, or Prometheus has not loaded the Probes.
