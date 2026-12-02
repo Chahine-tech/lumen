@@ -141,6 +141,10 @@ spec:
         - protocol: TCP
           port: 9402  # cert-manager (issue #25)
         - protocol: TCP
+          port: 8000  # Kyverno admission controller (issue #25)
+        - protocol: TCP
+          port: 8443  # Vault Secrets Operator, behind kube-rbac-proxy (issue #25)
+        - protocol: TCP
           port: 8200  # Vault (/v1/sys/metrics, issue #4)
         - protocol: TCP
           port: 3000  # Gitea
