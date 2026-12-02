@@ -21,10 +21,15 @@ argo-rollouts:
 
   dashboard:
     enabled: true
+    # The CLI image, as the chart expects: its `dashboard` command serves the
+    # UI. With the controller image, the controller binary ignored it and ran
+    # a second controller, which took the leader lease and could not
+    # reconcile (RBAC of the dashboard): no Rollout progressed (measured on
+    # k3d)
     image:
       registry: 192.168.2.2:5000
-      repository: argoproj/argo-rollouts
-      tag: "v1.8.0@sha256:b61ca80d5e094fbfdfa088095cab1b49e8dbeca83b8111bc7d3a651c8c6f3a7d"
+      repository: argoproj/kubectl-argo-rollouts
+      tag: "v1.8.0@sha256:f18c864249520f1a0899f0c5fdb005f3481988ee464e5b964871c56fe9b25a2b"
     resources:
       requests:
         cpu: 50m

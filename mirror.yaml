@@ -54,6 +54,8 @@ images:
   # Argo Rollouts
   - source: quay.io/argoproj/argo-rollouts:v1.8.0
     digest: sha256:b61ca80d5e094fbfdfa088095cab1b49e8dbeca83b8111bc7d3a651c8c6f3a7d
+  - source: quay.io/argoproj/kubectl-argo-rollouts:v1.8.0
+    digest: sha256:f18c864249520f1a0899f0c5fdb005f3481988ee464e5b964871c56fe9b25a2b
 
   # cert-manager
   - source: quay.io/jetstack/cert-manager-controller:v1.17.1
