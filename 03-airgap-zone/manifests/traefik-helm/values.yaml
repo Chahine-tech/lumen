@@ -7,6 +7,21 @@ image:
 deployment:
   replicas: 2
 
+# One replica per node, and one left during a drain (issue #22). Honor: a
+# node that is NotReady or cordoned is not counted, so the second replica
+# can still be placed when a node is lost
+topologySpreadConstraints:
+  - labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: '{{ template "traefik.name" . }}'
+    maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
 service:
   type: LoadBalancer
 
