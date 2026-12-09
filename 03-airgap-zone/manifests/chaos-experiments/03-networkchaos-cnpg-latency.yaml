@@ -1,5 +1,7 @@
 # NetworkChaos: inject 100ms latency on CloudNativePG (lumen-db) pods for 5 minutes
 # Validates that lumen-api handles slow PostgreSQL responses without panicking
+# The cluster is in lumen: in cnpg-system (the operator), the experiment
+# selected no pod (issue #16)
 #
 # Apply:  kubectl apply -f 03-networkchaos-cnpg-latency.yaml
 # Watch:  Grafana → lumen-api p99 latency should rise to ~100ms
@@ -8,13 +10,13 @@ apiVersion: chaos-mesh.org/v1alpha1
 kind: NetworkChaos
 metadata:
   name: cnpg-network-latency
-  namespace: cnpg-system
+  namespace: lumen
 spec:
   action: delay
   mode: one
   selector:
     namespaces:
-      - cnpg-system
+      - lumen
     labelSelectors:
       cnpg.io/cluster: lumen-db
   delay:

@@ -441,6 +441,15 @@ How controlled failures validate system robustness.
   │  lumen-api ──[+100ms]──► cnpg:5432
   │
   │  Validates: connection pool + query timeout configured
+  │
+  kubectl apply -f 04-networkchaos-redis-partition.yaml
+  kubectl apply -f 05-networkchaos-postgres-partition.yaml
+  │
+  │  lumen-api cut off from Redis, or from PostgreSQL, for 3 min
+  │  lumen-api ──[X]──► redis / lumen-db
+  │
+  │  Validates: no API pod restarts or leaves the Service
+  │  (tests/chaos/dependency-cut-test.sh)
 ```
 
 ---

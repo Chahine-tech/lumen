@@ -1,0 +1,30 @@
+# NetworkChaos: cut lumen-api from Redis for 3 minutes (issue #16)
+# The probes of lumen-api (/livez, /readyz) do not depend on Redis: no pod
+# may restart, and none may leave the Service. Requests that need Redis
+# fail meanwhile.
+#
+# Apply:  kubectl apply -f 04-networkchaos-redis-partition.yaml
+# Check:  03-airgap-zone/tests/chaos/dependency-cut-test.sh
+# Stop:   kubectl delete -f 04-networkchaos-redis-partition.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: lumen-api-redis-partition
+  namespace: lumen
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+      - lumen
+    labelSelectors:
+      app: lumen-api
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces:
+        - lumen
+      labelSelectors:
+        app: redis
+  duration: "3m"
