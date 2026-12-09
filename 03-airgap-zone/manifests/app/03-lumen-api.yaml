@@ -138,6 +138,7 @@ spec:
               app: lumen-api
           matchLabelKeys:
             - rollouts-pod-template-hash
+      priorityClassName: lumen-app  # scheduling/01-priority-classes.yaml (#22)
       serviceAccountName: lumen-api
       automountServiceAccountToken: false
       volumes:
@@ -208,6 +209,11 @@ spec:
                 configMapKeyRef:
                   name: lumen-api-config
                   key: PORT
+            # Soft memory limit of the Go runtime: the GC works harder as the
+            # heap nears it, before the kernel kills the container at its
+            # 128Mi limit. 90% of that limit: change both together (#22)
+            - name: GOMEMLIMIT
+              value: "115MiB"
             - name: TEMPO_ENDPOINT
               value: "http://tempo.monitoring.svc.cluster.local:4318"
             # PostgreSQL DSNs (read/write splitting), as lumen_runtime: DML
@@ -351,6 +357,7 @@ spec:
         app: lumen-db-migrate   # not lumen-api: kept out of the Services and the PDB
         tier: backend
     spec:
+      priorityClassName: lumen-batch  # waits for room, evicts nothing (#22)
       serviceAccountName: lumen-db-migrate
       restartPolicy: Never
       containers:

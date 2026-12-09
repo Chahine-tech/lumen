@@ -100,6 +100,8 @@ gitea_local_port: 3001  # port-forward local port
 # ──────────────────────────────────────────────────────────────────────────────
 argocd_namespace: "argocd"
 argocd_apps:
+  # First: the PriorityClasses must exist before the Pods that name them (#22)
+  - "24-application-scheduling.yaml"
   - "04-application-lumen.yaml"
   - "05-application-monitoring-config.yaml"
   - "06-application-network-policies.yaml"
