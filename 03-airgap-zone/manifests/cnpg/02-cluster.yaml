@@ -57,6 +57,7 @@ spec:
     enablePodMonitor: false
 
   # Anti-affinity : répartir les pods sur les nodes disponibles
+  priorityClassName: lumen-data  # scheduling/01-priority-classes.yaml (#22)
   affinity:
     topologyKey: kubernetes.io/hostname
 

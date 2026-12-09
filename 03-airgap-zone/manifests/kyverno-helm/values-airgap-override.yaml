@@ -43,6 +43,8 @@ admissionController:
   # webhook of verify-lumen-api-signature covers Pods in every namespace but
   # kube-system and kyverno
   replicas: 3
+  # scheduling/01-priority-classes.yaml (#22)
+  priorityClassName: lumen-platform
   # Metrics for the Kyverno alerts (kube-prometheus-stack/kyverno-rules.yaml,
   # issue #25), port 8000
   serviceMonitor:

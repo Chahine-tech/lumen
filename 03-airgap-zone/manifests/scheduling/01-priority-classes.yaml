@@ -1,0 +1,48 @@
+# Priority classes (issue #22). When no node has room, the scheduler evicts
+# Pods of lower classes to place a higher one; under node pressure, the
+# kubelet also weighs the priority when it picks Pods to evict.
+#
+# A Pod that names a class that does not exist is refused at creation (no
+# PriorityClass with name ... was found, measured on k3d); its controller
+# retries until the class exists. 24-application-scheduling.yaml comes first
+# in argocd_apps so that this is short at bootstrap; the syncs still run in
+# parallel.
+#
+#   lumen-platform  admission and other components every Pod depends on
+#   lumen-data      PostgreSQL and Redis
+#   lumen-app       lumen-api
+#   lumen-batch     Jobs that can wait; never evicts anything to start
+#
+# No globalDefault: a Pod without a class keeps priority 0, below them all.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lumen-platform
+value: 100000
+globalDefault: false
+description: Admission and platform components that every Pod depends on
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lumen-data
+value: 50000
+globalDefault: false
+description: Stateful data stores (PostgreSQL, Redis)
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lumen-app
+value: 10000
+globalDefault: false
+description: The application (lumen-api)
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lumen-batch
+value: 1000
+globalDefault: false
+preemptionPolicy: Never
+description: Jobs that can wait for room; they never evict another Pod

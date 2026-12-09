@@ -207,6 +207,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       # Spread over the nodes; 3 pods on 2 nodes put two on one of them
+      priorityClassName: lumen-data  # scheduling/01-priority-classes.yaml (#22)
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:

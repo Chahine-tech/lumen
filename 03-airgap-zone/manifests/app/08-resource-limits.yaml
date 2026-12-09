@@ -1,0 +1,43 @@
+# Resource bounds of the lumen namespace (issue #22)
+#
+# LimitRange: a container that sets no resources gets these, instead of no
+# bound at all; no container may ask for more than max. The workloads of
+# this directory and of cnpg/ all set their own.
+#
+# ResourceQuota: the namespace as a whole. Sized on the most the manifests
+# can ask for at once, with a third more: 20 lumen-api pods (the HPA at 10,
+# doubled by a canary, which works by replica count), 3 Redis pods, 3
+# PostgreSQL instances and one of their Jobs, the migration and smoke test
+# Jobs. That comes to 2.94 CPU and 2.8 Gi requested, 14 CPU and 5.7 Gi of
+# limits. A Pod that would go past the quota is refused at creation.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: lumen-defaults
+  namespace: lumen
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        cpu: 500m
+        memory: 256Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: lumen-quota
+  namespace: lumen
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 4Gi
+    limits.cpu: "18"
+    limits.memory: 8Gi
+    pods: "45"
