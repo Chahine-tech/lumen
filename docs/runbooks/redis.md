@@ -116,6 +116,14 @@ Not tested:
   2026): `maxmemory` does not bound the memory the script itself holds.
 - **Asynchronous replication**: a failover loses the writes the new master
   had not received yet, idempotency records included (#33).
+- **Two pods on one node stay there.** The anti-affinity is only preferred:
+  pods created while a node is down can land on the same node, and their
+  `local-path` volume then keeps them on it. Draining that node is then
+  impossible: the first evicted pod cannot start elsewhere, and the PDB
+  (`maxUnavailable: 1`) refuses the second eviction (measured on k3d,
+  2 December 2026, issue #22). Check with `kubectl get pods -n lumen -l
+  app=redis -o wide`. Moving a pod (deleting its PVC, then the pod) was
+  not tested.
 - **Full restart**: each pod restarts from its own Sentinel's last record.
   If the Sentinels disagreed when they all stopped, two pods could start
   as master, until the Sentinels converge. Not tested.

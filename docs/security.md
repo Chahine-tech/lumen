@@ -130,6 +130,16 @@ Two defects of the Gatekeeper version were fixed on the way:
   had: with a single Kyverno replica, `Fail` would block every Pod in `lumen`
   whenever Kyverno is down. The cost: while Kyverno is down nothing is checked
   (verified on k3d). The signature policy keeps `Fail`.
+- **Three admission controller replicas** (issue #22), one per node through
+  the chart's anti-affinity, with the PDB the chart adds above one replica.
+  With one replica, draining its node left about 30 seconds in which Pods
+  could not be created in `lumen` (`failed calling webhook` on
+  `mutate.kyverno.svc-fail`, 14 checks in a row). With three, out of 8
+  drains of a node holding a replica, 7 had every check answered and one had
+  a single failed check, cause not found (`tests/scheduling/drain-test.sh`,
+  k3d, 2 December 2026). Both measured on k3d: a Kyverno out of reach makes the `Fail`
+  webhooks refuse Pods, while a Kyverno scaled to 0 removes them first and
+  nothing is checked.
 - **Namespace scope through `matchConditions` on `request.namespace`, not
   `namespaceSelector`**, because of two Kyverno 1.18.1 behaviors seen on the
   k3d test: ValidatingPolicies sharing a webhook ended up with a single

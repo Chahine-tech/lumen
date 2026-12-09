@@ -124,6 +124,20 @@ spec:
     spec:
       # Above the app's 30s shutdown budget (drain delay + in-flight requests)
       terminationGracePeriodSeconds: 45
+      # One pod per node, so that losing a node leaves the others (the PDB
+      # only covers drains). Each ReplicaSet spreads on its own
+      # (matchLabelKeys): the canary does not count against the stable pods.
+      # Honor: a node that is NotReady or cordoned is not counted (issue #22)
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: lumen-api
+          matchLabelKeys:
+            - rollouts-pod-template-hash
       serviceAccountName: lumen-api
       automountServiceAccountToken: false
       volumes:

@@ -36,7 +36,13 @@ crds:
     enabled: false
 
 admissionController:
-  replicas: 1
+  # One per node (the chart's preferred anti-affinity), and a PDB
+  # (minAvailable 1), which the chart adds above one replica. With a single
+  # replica, draining its node left about 30s in which Pod creation in lumen
+  # failed (failed calling webhook, measured on k3d, issue #22). The Fail
+  # webhook of verify-lumen-api-signature covers Pods in every namespace but
+  # kube-system and kyverno
+  replicas: 3
   # Metrics for the Kyverno alerts (kube-prometheus-stack/kyverno-rules.yaml,
   # issue #25), port 8000
   serviceMonitor:
