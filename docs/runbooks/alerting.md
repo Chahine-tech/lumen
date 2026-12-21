@@ -190,7 +190,7 @@ The Secrets already synced stay while VSO fails: applications keep running, but 
 
 ## Public endpoints
 
-A blackbox exporter in `monitoring` probes each hostname of `airgap_domains` every 30 seconds, through the MetalLB VIP and Traefik, on an endpoint that needs no credentials (`kube-prometheus-stack/blackbox/03-probes.yaml`). lumen-api is probed with an mTLS client certificate, `blackbox-client-cert`, and answers 401 without a token: 401 is its success. So is it for the Traefik dashboard, behind basic auth.
+A blackbox exporter in `monitoring` probes each hostname of `airgap_domains` every 30 seconds, through the MetalLB VIP and Traefik, on an endpoint that needs no credentials (`kube-prometheus-stack/blackbox/03-probes.yaml`). lumen-api is probed with an mTLS client certificate, `blackbox-client-cert`, without a token: it answers 200 while `AUTH_MODE` is `report`, 401 once it is `enforce`, and both are its success. 401 is also the success of the Traefik dashboard, behind basic auth.
 
 | Alert | Means | Do |
 |---|---|---|

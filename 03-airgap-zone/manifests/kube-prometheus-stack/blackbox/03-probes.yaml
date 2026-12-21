@@ -55,11 +55,12 @@ metadata:
     release: kube-prometheus-stack
 spec:
   interval: 30s
-  module: https_mtls_401
+  module: https_mtls
   prober:
     url: blackbox-exporter.monitoring.svc:9115
   targets:
     staticConfig:
       static:
         # A route of the API: every one but the kubelet probes needs a token
+        # once AUTH_MODE is enforce
         - https://lumen-api.airgap.local/health
