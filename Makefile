@@ -1,4 +1,4 @@
-.PHONY: help all build-connected setup-transit setup-airgap deploy test clean slo-generate test-alert-rules test-policies scan-secrets check check-go check-manifests check-rules check-policies check-misconfig check-image-list check-shell check-terraform check-ansible mirror-pull mirror-push mirror-verify
+.PHONY: help all build-connected setup-transit setup-airgap deploy test clean slo-generate test-alert-rules test-policies test-pss-levels scan-secrets check check-go check-manifests check-rules check-policies check-misconfig check-image-list check-shell check-terraform check-ansible mirror-pull mirror-push mirror-verify
 
 # Colors for output
 GREEN  := \033[0;32m
@@ -203,6 +203,9 @@ check-ansible: ## ansible-lint (production profile)
 
 test-policies: ## Admission tests for the Kyverno lumen-* policies (server-side dry run, current context)
 	./03-airgap-zone/tests/kyverno/admission-tests.sh
+
+test-pss-levels: check-manifests ## Pod Security level of each namespace against its workloads (server-side dry run, current context)
+	python3 03-airgap-zone/tests/manifests/pss-levels.py .cache/rendered 03-airgap-zone/manifests/argocd
 
 test-alert-rules: ## Unit-test PrometheusRules with promtool (03-airgap-zone/tests/prometheus/)
 	@mkdir -p 03-airgap-zone/tests/prometheus/.rules

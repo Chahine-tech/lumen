@@ -254,6 +254,32 @@ metadata:
 - `audit`: Log violations to audit log
 - `warn`: Show warnings to users (but allow creation)
 
+**Level of each namespace** (issue #26). Each one enforces the strictest
+level all its workloads pass; `warn` and `audit` stay at `restricted`
+everywhere, to show what is left to fix. The levels are declared on the
+Namespace object (`lumen`, `kafka`, `kyverno`) or in
+`managedNamespaceMetadata` of the ArgoCD Application that creates the
+namespace.
+
+| Namespace | enforce | What keeps it from a stricter level |
+|---|---|---|
+| `lumen`, `kafka`, `kyverno`, `cert-manager` | restricted | |
+| `traefik` | baseline | the `cert-generation` Job sets no securityContext (Traefik itself passes `restricted`) |
+| `vault` | baseline | the `vault` StatefulSet and the injector: no capability drop, no seccomp profile |
+| `vault-secrets-operator` | baseline | the controller and its hook Jobs: same |
+| `argo-rollouts` | baseline | the dashboard sets no securityContext |
+| `falco` | privileged | privileged, host paths: it watches the node |
+| `chaos-mesh` | privileged | `chaos-daemon`: host PID, `SYS_PTRACE`, host paths |
+
+Not declared yet, created outside ArgoCD: `argocd` and `cnpg-system` pass
+`restricted`; `gitea` (the runner mounts the Docker socket, #14),
+`monitoring` (node-exporter) and `metallb-system` (speaker) need
+`privileged`.
+
+`make test-pss-levels` replays the rendered workloads of each namespace as
+server-side dry runs at `restricted` and `baseline`, and fails when a
+namespace declares a level its workloads do not pass.
+
 **lumen-api deployment:**
 ```yaml
 # 03-airgap-zone/manifests/app/03-lumen-api.yaml

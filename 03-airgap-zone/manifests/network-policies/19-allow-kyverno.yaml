@@ -15,6 +15,10 @@ metadata:
   name: kyverno
   labels:
     name: kyverno
+    # Every workload passes restricted (issue #26)
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 
 ---
 # Default deny all in kyverno namespace
