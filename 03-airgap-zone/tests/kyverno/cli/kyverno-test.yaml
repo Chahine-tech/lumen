@@ -47,7 +47,8 @@ results:
     resources: [kube-public/w-any]
     result: skip
 
-  # Latest tag: lumen only
+  # Latest tag: every namespace but kube-system, kube-public,
+  # kube-node-lease and kyverno (issue #26)
   - policy: lumen-block-latest-tag
     kind: Pod
     resources: [lumen/p-latest, lumen/p-untagged, lumen/p-init-latest]
@@ -58,7 +59,11 @@ results:
     result: pass
   - policy: lumen-block-latest-tag
     kind: Pod
-    resources: [kube-public/p-latest, default/p-internal-latest]
+    resources: [default/p-internal-latest]
+    result: fail
+  - policy: lumen-block-latest-tag
+    kind: Pod
+    resources: [kube-public/p-latest]
     result: skip
   - policy: lumen-block-latest-tag
     kind: StatefulSet
@@ -83,7 +88,8 @@ results:
     resources: [kube-public/w-any, default/d-internal]
     result: skip
 
-  # Resources: workloads in lumen
+  # Resources: every namespace but the system ones and monitoring, argocd,
+  # metallb-system (issue #26)
   - policy: lumen-require-resources
     kind: Deployment
     resources: [lumen/r-none, lumen/r-no-cpu-limit]
@@ -94,7 +100,11 @@ results:
     result: pass
   - policy: lumen-require-resources
     kind: Deployment
-    resources: [kube-public/w-any, default/d-internal]
+    resources: [default/d-internal]
+    result: fail
+  - policy: lumen-require-resources
+    kind: Deployment
+    resources: [kube-public/w-any]
     result: skip
 
   # The kafka namespace
