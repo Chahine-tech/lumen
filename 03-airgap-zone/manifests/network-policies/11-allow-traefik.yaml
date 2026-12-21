@@ -26,6 +26,14 @@ spec:
           port: 443  # HTTPS
         - protocol: TCP
           port: 8080 # Dashboard/metrics (internal only)
+    # Metrics, scraped by Prometheus (issue #26)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9100
 
 ---
 # Allow Traefik egress to backend services
@@ -57,10 +65,10 @@ spec:
         - protocol: TCP
           port: 53
 
-    # Kubernetes API (for service discovery)
+    # Kubernetes API (for service discovery). 6443 only: the policy sees the
+    # API server after its ClusterIP is rewritten (443 to 6443 on a node);
+    # 443 also let Traefik reach any HTTPS host (measured on k3d, #26)
     - ports:
-        - protocol: TCP
-          port: 443
         - protocol: TCP
           port: 6443
 
@@ -81,6 +89,10 @@ spec:
           port: 9093  # AlertManager
         - protocol: TCP
           port: 80    # ArgoCD server
+        - protocol: TCP
+          port: 3200  # Tempo (issue #26: was refused, measured on k3d)
+        - protocol: TCP
+          port: 2333  # Chaos Mesh dashboard (same)
 
 ---
 # Update Gitea NetworkPolicy to allow Traefik
@@ -264,3 +276,48 @@ spec:
           port: 80
         - protocol: TCP
           port: 443
+
+---
+# Default deny in traefik (issue #26): Traefik has its rules above; this
+# closes the rest, the cert-generation Job
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: traefik
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# The cert-generation Job writes Secrets and a ConfigMap through the API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cert-generation
+  namespace: traefik
+spec:
+  podSelector:
+    matchLabels:
+      app: cert-generation
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 6443
+
