@@ -36,13 +36,16 @@ data:
           tls_config:
             ca_file: /etc/blackbox/client/ca.crt
       # lumen-api: mTLS at Traefik (TLSOption mtls), then the bearer token
-      # of the API. 401 means the client certificate was accepted and the
-      # API answered
-      https_mtls_401:
+      # of the API. Without a token the API answers 200 with AUTH_MODE
+      # report and 401 with enforce (03-lumen-api.yaml): either means the
+      # client certificate was accepted and the API answered. The module
+      # expected 401 only, and failed on the API in report mode (measured
+      # on k3d)
+      https_mtls:
         prober: http
         timeout: 10s
         http:
-          valid_status_codes: [401]
+          valid_status_codes: [200, 401]
           fail_if_not_ssl: true
           no_follow_redirects: true
           tls_config:
