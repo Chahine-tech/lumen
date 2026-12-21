@@ -38,6 +38,13 @@ multipass exec node-1 -- helm install metallb /tmp/metallb.tgz \
   --set speaker.frr.image.tag="9.1.0" \
   --wait
 
+# privileged: the speaker uses the host network and NET_ADMIN, NET_RAW and
+# SYS_ADMIN to answer ARP for the VIP (issue #26)
+multipass exec node-1 -- kubectl label --overwrite namespace "${NAMESPACE}" \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/warn=restricted \
+  pod-security.kubernetes.io/audit=restricted
+
 echo "[2/3] Applying IP pool and L2 advertisement config..."
 multipass exec node-1 -- kubectl apply -f /manifests/metallb/01-ipaddresspool.yaml
 multipass exec node-1 -- kubectl apply -f /manifests/metallb/02-l2advertisement.yaml

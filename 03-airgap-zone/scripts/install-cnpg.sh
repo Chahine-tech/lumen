@@ -75,6 +75,13 @@ multipass transfer "$PATCHED_MANIFEST" node-1:/tmp/cnpg-operator.yaml
 # --server-side required: poolers CRD has annotations > 262144 bytes (kubectl client-side limit)
 multipass exec node-1 -- kubectl apply --server-side --force-conflicts -f /tmp/cnpg-operator.yaml
 
+# The operator passes restricted (issue #26). A label, not a Namespace
+# object: the namespace comes with the operator manifest
+multipass exec node-1 -- kubectl label --overwrite namespace cnpg-system \
+    pod-security.kubernetes.io/enforce=restricted \
+    pod-security.kubernetes.io/warn=restricted \
+    pod-security.kubernetes.io/audit=restricted
+
 echo "  Waiting for CNPG operator to be ready..."
 multipass exec node-1 -- kubectl wait --for=condition=Available \
     deployment/cnpg-controller-manager \

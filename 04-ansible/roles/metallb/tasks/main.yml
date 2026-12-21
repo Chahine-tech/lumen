@@ -35,6 +35,21 @@
   when: metallb_check.rc != 0
   changed_when: true
 
+# privileged: the speaker uses the host network and NET_ADMIN, NET_RAW and
+# SYS_ADMIN to answer ARP for the VIP (issue #26)
+- name: Pod Security level of metallb-system
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - label
+      - --overwrite
+      - namespace
+      - metallb-system
+      - pod-security.kubernetes.io/enforce=privileged
+      - pod-security.kubernetes.io/warn=restricted
+      - pod-security.kubernetes.io/audit=restricted
+  changed_when: true
+
 - name: Apply MetalLB IPAddressPool
   ansible.builtin.command: >
     kubectl apply -f {{ manifests_dir }}/metallb/01-ipaddresspool.yaml
