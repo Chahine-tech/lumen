@@ -263,18 +263,23 @@ namespace.
 
 | Namespace | enforce | What keeps it from a stricter level |
 |---|---|---|
-| `lumen`, `kafka`, `kyverno`, `cert-manager` | restricted | |
+| `lumen`, `kafka`, `kyverno`, `cert-manager`, `argocd`, `cnpg-system` | restricted | |
 | `traefik` | baseline | the `cert-generation` Job sets no securityContext (Traefik itself passes `restricted`) |
 | `vault` | baseline | the `vault` StatefulSet and the injector: no capability drop, no seccomp profile |
 | `vault-secrets-operator` | baseline | the controller and its hook Jobs: same |
 | `argo-rollouts` | baseline | the dashboard sets no securityContext |
 | `falco` | privileged | privileged, host paths: it watches the node |
 | `chaos-mesh` | privileged | `chaos-daemon`: host PID, `SYS_PTRACE`, host paths |
+| `gitea` | privileged | the CI runner mounts the Docker socket of the node (#14); Gitea itself passes `baseline` |
+| `monitoring` | privileged | node-exporter: host network, PID namespace and paths |
+| `metallb-system` | privileged | the speaker: host network, `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` |
 
-Not declared yet, created outside ArgoCD: `argocd` and `cnpg-system` pass
-`restricted`; `gitea` (the runner mounts the Docker socket, #14),
-`monitoring` (node-exporter) and `metallb-system` (speaker) need
-`privileged`.
+The namespaces created outside ArgoCD carry their level on their Namespace
+file (`argocd/01-namespace.yaml`, `gitea/01-namespace.yaml`, `monitoring` in
+`network-policies/13-allow-kube-prometheus.yaml`), or get it from the
+script that installs them (`install-cnpg.sh`, `install-metallb.sh` and the
+`metallb` role): their namespace comes with the operator manifest or the
+Helm chart.
 
 `make test-pss-levels` replays the rendered workloads of each namespace as
 server-side dry runs at `restricted` and `baseline`, and fails when a

@@ -2,3 +2,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: argocd
+  labels:
+    # Every workload of the install manifest passes restricted (issue #26)
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
