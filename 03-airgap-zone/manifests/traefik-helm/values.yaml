@@ -60,6 +60,11 @@ logs:
 metrics:
   prometheus:
     enabled: true
+    # A Service for the metrics entrypoint (9100), which the ServiceMonitor
+    # scrapes. Without it, no Service exposed the metrics and Prometheus
+    # found no target (issue #26, measured on k3d)
+    service:
+      enabled: true
 
 resources:
   requests:

@@ -534,18 +534,37 @@ lumen namespace:
 ├── allow-smoke-test-to-api (smoke test Job → lumen-api:8080, runbooks/lumen-api-smoke-test.md)
 └── allow-prometheus-scraping (prometheus pods → lumen-api:9090)
 
-monitoring namespace:
-├── default-deny-all
-├── allow-dns
+monitoring namespace (no default deny, see below):
+├── allow-dns (every pod: egress limited to DNS and the rules below)
 ├── prometheus-egress (all namespaces for scraping)
 └── grafana-to-prometheus (grafana → prometheus:9090)
 
 traefik namespace:
 ├── default-deny-all
-├── allow-dns
-├── allow-ingress-traffic (internet → traefik:80/443)
-└── traefik-egress (all namespaces for routing)
+├── traefik-ingress (anyone → traefik:80/443/8080, monitoring → 9100)
+├── traefik-egress (DNS, API, backend ports)
+└── allow-cert-generation (the Job: DNS and API)
 ```
+
+**Default deny by namespace** (issue #26):
+
+| Namespace | Default deny |
+|---|---|
+| `lumen`, `kafka`, `kube-system`, `vault`, `kyverno`, `vault-secrets-operator`, `cert-manager`, `argo-rollouts`, `chaos-mesh`, `falco` | yes |
+| `argocd`, `traefik`, `metallb-system` | yes, since #26 |
+| `monitoring` | no. Every pod is limited in egress by `allow-dns`; in ingress, only the pods with a rule are |
+| `gitea` | no |
+
+Rules that allow the API server use port 6443 only: a NetworkPolicy sees the
+API server after its ClusterIP (443) is rewritten to a node (6443). Allowing
+443 too let a pod reach any HTTPS host (measured on k3d from the ArgoCD
+controllers and Traefik). The rules written before #26 for argocd-server and
+the application controller still allow 443.
+
+Webhooks called by the API server (MetalLB, Kyverno) are allowed by port
+only: the API server runs on the host network. On k3d, a default deny
+without that rule broke the MetalLB webhook only when the controller ran on
+another node than the API server: a node reaches its own pods anyway.
 
 ### Testing NetworkPolicies
 

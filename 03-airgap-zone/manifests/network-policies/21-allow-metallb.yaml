@@ -1,0 +1,67 @@
+# NetworkPolicies for metallb-system (issue #26)
+#
+# The speakers run on the host network: NetworkPolicies do not apply to
+# them. The controller needs the API server, and the API server calls its
+# webhook (failurePolicy Fail: if refused, no IPAddressPool or
+# L2Advertisement can be created or changed). MetalLB is not scraped.
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: metallb-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: metallb-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metallb-controller
+  namespace: metallb-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # The webhook, called by the API server, which runs on the host network
+    # of the nodes: no selector matches it, allow by port only
+    - ports:
+        - protocol: TCP
+          port: 9443
+  egress:
+    # The API server (6443 once its ClusterIP is rewritten)
+    - ports:
+        - protocol: TCP
+          port: 6443
