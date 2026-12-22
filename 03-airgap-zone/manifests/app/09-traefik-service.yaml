@@ -1,0 +1,23 @@
+# Weighted route of lumen-api (issue #21). The HTTPS IngressRoute
+# (traefik/16-lumen-api-ingressroute.yaml) sends to this TraefikService, and
+# Argo Rollouts sets the weights of its two Services at each setWeight step
+# of the Rollout (03-lumen-api.yaml, trafficRouting.traefik). Without it,
+# the weight was approximated by the share of canary pods: with 2 replicas,
+# setWeight 20 meant one pod out of two.
+#
+# No weight here: the controller writes them. A weight in git would differ
+# from the live one during a canary, and ArgoCD would report lumen-app out
+# of sync (Argo Rollouts documentation, Traefik page); selfHeal would put it
+# back.
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: lumen-api-weighted
+  namespace: lumen
+spec:
+  weighted:
+    services:
+      - name: lumen-api-stable
+        port: 8080
+      - name: lumen-api-canary
+        port: 8080

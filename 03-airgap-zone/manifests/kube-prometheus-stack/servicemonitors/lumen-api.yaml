@@ -16,6 +16,11 @@ spec:
   # app="lumen-api"; without it they matched no series (measured on k3d)
   targetLabels:
     - app
+  # The ReplicaSet of each pod, as rollouts_pod_template_hash: the canary
+  # analysis (app/05-analysis-template.yaml) reads the canary pods only
+  # (issue #21)
+  podTargetLabels:
+    - rollouts-pod-template-hash
   endpoints:
     - port: admin
       path: /metrics

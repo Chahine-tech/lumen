@@ -1,26 +1,64 @@
+# Canary analysis of the lumen-api Rollout (03-lumen-api.yaml), issue #21.
+#
+# Canary pods only: the Rollout passes the pod template hash of the new
+# ReplicaSet (podTemplateHashValue: Latest), and the ServiceMonitor puts it
+# on every series as rollouts_pod_template_hash. The kubelet probes are left
+# out: they always answer 200 and would dilute the errors.
+#
+# Thresholds of the SLOs (slo/lumen-api.yaml): 99.5% of requests without a
+# server error, 99% under 250ms.
+#
+# Fewer than 20 requests to the canary in the window: the queries return no
+# value and the measurement is Inconclusive (neither condition holds). The
+# Rollout then pauses instead of promoting a canary that served nothing:
+# send traffic, or promote by hand (docs/runbooks/canary.md).
+#
+# Prometheus results are a vector ([]float64): result[0] is the value.
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
   name: success-rate
   namespace: lumen
 spec:
+  args:
+    - name: canary-hash
   metrics:
     - name: success-rate
-      # Evaluate every 1 minute, for 5 checks total (~5 min)
+      # The 2m rate needs 2 minutes of canary traffic
+      initialDelay: 2m
       interval: 1m
       count: 5
-      # Must stay >= 95% success rate. Prometheus results are a vector
-      # ([]float64): result[0] is the value, and an empty result (no traffic
-      # yet) passes. The former default(result, 1.0) >= 0.95 ended every
-      # measurement in Error ("invalid operation: []float64 >= float64",
-      # measured on k3d), so this step could never succeed
-      successCondition: "len(result) == 0 || result[0] >= 0.95"
-      # 3 consecutive failures → rollback
-      failureLimit: 3
+      successCondition: "len(result) > 0 && result[0] >= 0.995"
+      failureCondition: "len(result) > 0 && result[0] < 0.995"
+      # A second failed measurement aborts the Rollout
+      failureLimit: 1
       provider:
         prometheus:
           address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
           query: |
-            sum(rate(http_requests_total{app="lumen-api",status!~"5.."}[2m]))
-            /
-            sum(rate(http_requests_total{app="lumen-api"}[2m]))
+            (
+              sum(rate(http_requests_total{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)",status!~"5.."}[2m]))
+              /
+              sum(rate(http_requests_total{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)"}[2m]))
+            )
+            and on()
+            sum(increase(http_requests_total{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)"}[2m])) >= 20
+
+    - name: latency
+      initialDelay: 2m
+      interval: 1m
+      count: 5
+      successCondition: "len(result) > 0 && result[0] >= 0.99"
+      failureCondition: "len(result) > 0 && result[0] < 0.99"
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            (
+              sum(rate(http_request_duration_seconds_bucket{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)",le="0.25"}[2m]))
+              /
+              sum(rate(http_request_duration_seconds_count{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)"}[2m]))
+            )
+            and on()
+            sum(increase(http_request_duration_seconds_count{app="lumen-api",rollouts_pod_template_hash="{{args.canary-hash}}",exported_endpoint!~"GET /(livez|readyz)"}[2m])) >= 20

@@ -38,16 +38,14 @@ Developer
         ArgoCD (detects diff in manifest)
               │
               ▼
-        Argo Rollouts (canary strategy)
-              ├── Step 1: 20% → new version
-              ├── Step 2: AnalysisRun ──→ Prometheus (5×1min, taux succès ≥ 95%)
-              │             ├── ✅ pass → continue
-              │             └── ✗  fail (×3) → rollback auto
-              ├── Step 3: 80% → new version
-              ├── Step 4: AnalysisRun ──→ Prometheus (5×1min)
-              │             ├── ✅ pass → continue
-              │             └── ✗  fail (×3) → rollback auto
-              └── Step 5: 100% → full promotion (automatic, no human needed)
+        Argo Rollouts (canary strategy, Traefik weights)
+              ├── 5%  → smoke test against the canary pods
+              ├── 25% → AnalysisRun, canary pods only (≥ 99.5% non-5xx, ≥ 99% under 250ms)
+              ├── 50% → AnalysisRun
+              │         ├── pass → continue
+              │         ├── fail (×2) → rollback auto
+              │         └── < 20 canary requests → Inconclusive, paused
+              └── 100% → full promotion
 ```
 
 **Key principle**: Git is the single source of truth. ArgoCD watches the repo, Argo Rollouts controls traffic, Prometheus decides promotion.
@@ -196,7 +194,8 @@ lumen namespace
   ├── Rollout lumen-api          ← replaces Deployment
   │     ├── ReplicaSet stable    ← current version (e.g. v1.5.3)
   │     └── ReplicaSet canary    ← new version during rollout
-  ├── Service lumen-api          ← used by Traefik IngressRoute + Prometheus (unchanged)
+  ├── Service lumen-api          ← scraped by Prometheus (admin port)
+  ├── TraefikService lumen-api-weighted ← the IngressRoute target, weights set by Argo Rollouts
   ├── Service lumen-api-stable   ← receives main traffic (managed by Argo Rollouts)
   └── Service lumen-api-canary   ← receives canary traffic (managed by Argo Rollouts)
 
@@ -207,29 +206,12 @@ argo-rollouts namespace
 
 ### Canary steps
 
-```yaml
-strategy:
-  canary:
-    stableService: lumen-api-stable
-    canaryService: lumen-api-canary
-    steps:
-      - setWeight: 20   # 20% canary, 80% stable
-      - analysis:       # auto-rollback if success rate < 95% for 3 consecutive checks
-          templates:
-            - templateName: success-rate
-      - setWeight: 80   # 80% canary, 20% stable
-      - analysis:       # second check before full promotion
-          templates:
-            - templateName: success-rate
-      - setWeight: 100  # full promotion
-```
-
-The `AnalysisTemplate` `success-rate` ([05-analysis-template.yaml](../03-airgap-zone/manifests/app/05-analysis-template.yaml)) queries Prometheus every minute. If the HTTP success rate drops below 95% for 3 consecutive checks, the Rollout is automatically aborted and traffic falls back to the stable version.
-
-Argo Rollouts achieves traffic weighting by scaling the ReplicaSets proportionally:
-- At 20%: 1 canary pod / 2 stable pods = ~33% actual (rounded up)
-- At 80%: 2 canary pods / 1 stable pod = ~67% actual
-- At 100%: 2 canary pods / 0 stable pods, stable ReplicaSet scaled to 0
+Weights 5%, 25%, 50%, then 100%. Traefik splits the requests by those
+weights through the TraefikService `lumen-api-weighted`
+(`trafficRouting.traefik` in the Rollout), whatever the number of canary
+pods. The smoke test runs at 5%, the analysis `success-rate` at 25% and at
+50%. Details, thresholds and what to do when the Rollout stops:
+[runbooks/canary.md](runbooks/canary.md).
 
 ### ArgoCD sync-wave ordering
 
@@ -246,58 +228,12 @@ Wave 3: lumen-app Application (creates Rollout resource)
 
 ## AnalysisTemplate — Automatic Promotion
 
-### How it works
-
-At each `analysis` step, Argo Rollouts creates an `AnalysisRun` that queries Prometheus on a schedule. Based on the result, it either advances the Rollout or triggers an automatic rollback — no human intervention needed.
-
-```
-setWeight: 20
-  └── AnalysisRun starts
-        ├── check 1/5 : success rate = 99% ✅
-        ├── check 2/5 : success rate = 98% ✅
-        ├── check 3/5 : success rate = 97% ✅
-        ├── check 4/5 : success rate = 99% ✅
-        └── check 5/5 : success rate = 98% ✅  → Successful → setWeight: 80
-```
-
-If 3 consecutive checks fail (rate < 95%):
-```
-        ├── check 1/5 : success rate = 40% ✗
-        ├── check 2/5 : success rate = 35% ✗
-        └── check 3/5 : success rate = 20% ✗  → consecutiveErrors=3 → RolloutAborted
-              → traffic back to 100% stable immediately
-```
-
-### AnalysisTemplate spec
-
-File: [05-analysis-template.yaml](../03-airgap-zone/manifests/app/05-analysis-template.yaml)
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: AnalysisTemplate
-metadata:
-  name: success-rate
-  namespace: lumen
-spec:
-  metrics:
-    - name: success-rate
-      interval: 1m       # evaluate every 1 minute
-      count: 5           # 5 checks total (~5 min per analysis step)
-      successCondition: "len(result) == 0 || result[0] >= 0.95"
-      failureLimit: 3    # 3 consecutive failures → rollback
-      provider:
-        prometheus:
-          address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
-          query: |
-            sum(rate(http_requests_total{app="lumen-api",status!~"5.."}[2m]))
-            /
-            sum(rate(http_requests_total{app="lumen-api"}[2m]))
-```
-
-**Key design decisions:**
-- `count: 5` — required when using `interval`. Without it, Argo Rollouts rejects the template as "runs indefinitely".
-- `len(result) == 0 || ...` — guards against empty Prometheus result (no traffic yet → NaN → would be treated as failure without this guard).
-- `[2m]` window — short enough to detect issues quickly, long enough to have meaningful data.
+`success-rate` ([05-analysis-template.yaml](../03-airgap-zone/manifests/app/05-analysis-template.yaml))
+reads the canary pods only (their pod template hash) and checks the two
+SLOs: 99.5% of requests without a 5xx, 99% under 250ms. A second failed
+measurement aborts the Rollout; fewer than 20 canary requests make the
+measurement Inconclusive and pause it. See
+[runbooks/canary.md](runbooks/canary.md).
 
 ### Monitoring AnalysisRuns
 
@@ -347,7 +283,7 @@ git tag v1.5.4
 git push gitea v1.5.4
 
 # → CI triggers: test → build → push image → update manifest → git push
-# → ArgoCD detects manifest diff → syncs → Argo Rollouts starts canary at 20%
+# → ArgoCD detects manifest diff → syncs → Argo Rollouts starts canary at 5%
 ```
 
 ### Monitoring the rollout
@@ -360,22 +296,7 @@ kubectl argo rollouts get rollout lumen-api -n lumen
 kubectl argo rollouts get rollout lumen-api -n lumen --watch
 ```
 
-Example output at 20% during analysis:
-```
-Name:       lumen-api
-Status:     ◌ Progressing
-Message:    AnalysisRunRunning
-Strategy:   Canary
-  Step:     2/5
-  SetWeight: 20
-  ActualWeight: 33
-Images:     192.168.2.2:5000/lumen-api:v1.5.3 (stable)
-            192.168.2.2:5000/lumen-api:v1.5.4 (canary)
-Replicas:
-  Desired:  2   Current: 3   Updated: 1   Ready: 3
-```
-
-If the analysis passes, the Rollout automatically continues to 80% then 100% — no manual action needed.
+If the analyses pass, the Rollout goes on to 50% then 100% by itself (runbooks/canary.md).
 
 ### Manual promotion (override analysis)
 
@@ -416,7 +337,7 @@ kubectl argo rollouts dashboard
 ### Promotion and rollback
 
 ```bash
-# Promote one step (20% → 80%, or 80% → 100%)
+# Promote one step (next weight; its analysis still runs)
 kubectl argo rollouts promote lumen-api -n lumen
 
 # Skip all pauses and go straight to 100%
@@ -583,10 +504,9 @@ kubectl exec -n argo-rollouts deploy/argo-rollouts -- \
 # If empty result → no traffic yet (avoid triggering canary with zero requests)
 ```
 
-If the canary pod gets no traffic yet (0 requests), the query returns `NaN` which Argo Rollouts treats as failure. Generate some traffic first:
-```bash
-for i in $(seq 1 20); do curl -sk https://lumen-api.airgap.local/health > /dev/null; done
-```
+With fewer than 20 requests to the canary in the window, the measurement is
+Inconclusive and the Rollout pauses (`InconclusiveAnalysisRun`): see
+[runbooks/canary.md](runbooks/canary.md).
 
 ### Abort doesn't work — pods still split
 
@@ -618,26 +538,7 @@ steps:
 ```
 Promotes automatically after the timeout. Can still abort during the wait.
 
-### Option 3: Analysis — current config ✅
-```yaml
-steps:
-  - setWeight: 20
-  - analysis:
-      templates:
-        - templateName: success-rate
-  - setWeight: 80
-  - analysis:
-      templates:
-        - templateName: success-rate
-  - setWeight: 100
-```
-`AnalysisTemplate` (`05-analysis-template.yaml`) queries Prometheus every minute:
-```yaml
-successCondition: result[0] >= 0.95   # 95% HTTP success rate
-failureLimit: 3                        # 3 consecutive failures → auto rollback
-query: |
-  sum(rate(http_requests_total{app="lumen-api",status!~"5.."}[2m]))
-  /
-  sum(rate(http_requests_total{app="lumen-api"}[2m]))
-```
-If success rate drops below 95% for 3 checks in a row → automatic rollback to stable. No human intervention needed.
+### Option 3: Analysis (current config)
+
+Weighted steps with the smoke test and the canary-scoped analysis:
+[runbooks/canary.md](runbooks/canary.md).
