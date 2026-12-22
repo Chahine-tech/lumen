@@ -82,7 +82,11 @@ try:
                            "spec": {"template": {"spec": spec}}}
                 doc["metadata"]["namespace"] = "pss-levels-" + level
                 result = kubectl("apply", "--dry-run=server", "-f", "-", stdin=json.dumps(doc))
-                if result.returncode != 0 and "PodSecurity" not in result.stderr:
+                # The Kyverno policies cover the probe namespaces too (issue
+                # #26) and may refuse a workload. PodSecurity runs first and
+                # still warns: a refusal by Kyverno is not a failure here
+                refused_by_kyverno = "admission webhook" in result.stderr and "kyverno" in result.stderr
+                if result.returncode != 0 and "PodSecurity" not in result.stderr and not refused_by_kyverno:
                     sys.exit(f"{namespace}: {doc['kind']}/{doc['metadata']['name']}: {result.stderr.strip()}")
                 if "PodSecurity" in result.stderr:
                     found.append(f"{doc['kind']}/{doc['metadata']['name']}")

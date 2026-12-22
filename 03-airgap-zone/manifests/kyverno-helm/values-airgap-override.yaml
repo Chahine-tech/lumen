@@ -1,9 +1,9 @@
 # Airgap overrides for Kyverno v1.18.1 (chart 3.8.1)
 #
 # Purpose: enforce Cosign signature verification at admission for lumen-api
-# images (see manifests/kyverno-policies/). Only the admission controller is
-# deployed — background/cleanup/reports controllers are disabled to keep the
-# footprint small on the 2-node cluster and to reduce the images to mirror.
+# images (see manifests/kyverno-policies/). The admission controller, and
+# since issue #26 the reports controller; the background and cleanup
+# controllers stay disabled.
 
 global:
   image:
@@ -21,8 +21,13 @@ backgroundController:
   enabled: false
 cleanupController:
   enabled: false
+# Scans the existing resources against the policies and writes a
+# PolicyReport per resource (issue #26). Read the results with
+# kubectl get policyreports -A, docs/security.md
 reportsController:
-  enabled: false
+  enabled: true
+  image:
+    tag: "v1.18.1@sha256:990735cc8aee7dc34a99073146d92e3d802e3fe6f8d41885de582b186d31d294"
 
 # Helm pre-delete hook — extra image to mirror and ArgoCD does not run
 # pre-delete hooks anyway

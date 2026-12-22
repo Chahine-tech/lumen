@@ -133,6 +133,31 @@ ArgoCD sync error) instead of later, silently, by the ReplicaSet controller.
 Argo Rollouts (lumen-api) are not matched by the workload rules; their Pods
 are checked by the Pod rules.
 
+### Policy reports
+
+The reports controller (issue #26) scans the existing resources against the
+policies and keeps a PolicyReport per resource: what admission would say
+of what already runs, including what was created before a policy existed.
+The tally, by policy and namespace:
+
+```bash
+kubectl get policyreports -A -o json | python3 -c '
+import json, sys, collections
+tally = collections.Counter()
+for report in json.load(sys.stdin)["items"]:
+    for r in report.get("results", []):
+        tally[(r["policy"], report["metadata"]["namespace"], r["result"])] += 1
+for (policy, ns, result), n in sorted(tally.items()):
+    print(f"{policy:42} {ns:24} {result:5} {n}")'
+```
+
+A `fail` names a resource that admission would refuse now: fix it before its
+next update, or the update is refused. On k3d, the first scan wrote 80
+reports (165 pass, 66 fail, 105 skip): the failures were the public images of
+the test cluster. It runs in `kyverno`, with a NetworkPolicy for the API
+server only: under the default deny, without it, its new connections were
+refused.
+
 ### Why ValidatingPolicy
 
 The four `lumen-*` policies replaced the OPA Gatekeeper constraints of the same

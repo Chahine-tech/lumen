@@ -81,3 +81,37 @@ spec:
     - ports:
         - protocol: TCP
           port: 5000
+
+---
+# Reports controller (issue #26): it scans the existing resources against the
+# policies and writes PolicyReports, through the API server only. Without
+# this rule its new connections were refused under the default deny
+# (measured on k3d); it stayed ready on the connections it had opened first
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kyverno-reports-controller
+  namespace: kyverno
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: reports-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The API server, 6443 once its ClusterIP is rewritten
+    - ports:
+        - protocol: TCP
+          port: 6443

@@ -147,6 +147,8 @@ images:
   # Kyverno
   - source: ghcr.io/kyverno/kyverno:v1.18.1
     digest: sha256:cbd7785b4532e4ca8af5b84c6a3875763bc540a37b28112eae62dfd4b03a4f8b
+  - source: ghcr.io/kyverno/reports-controller:v1.18.1
+    digest: sha256:990735cc8aee7dc34a99073146d92e3d802e3fe6f8d41885de582b186d31d294
   - source: ghcr.io/kyverno/kyvernopre:v1.18.1
     digest: sha256:aa198c1f2c75e77dc88c0fc77d779e89e5f300d4dc9bbd822220be968cb92cce
 
