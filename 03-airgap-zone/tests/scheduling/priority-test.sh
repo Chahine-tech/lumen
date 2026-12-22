@@ -9,6 +9,10 @@
 #      one pod per node (topologySpreadConstraints), it can only go to the
 #      node without one, which is full. It evicts a filler Pod and becomes
 #      ready. The Rollout is then scaled back.
+#   5. the nodes are filled again and Traefik (lumen-platform, installed by
+#      Helm outside ArgoCD) gets one more replica: one pod per node too, so
+#      it goes to the node without one. It evicts a filler Pod and becomes
+#      ready. The Deployment is then scaled back.
 #
 # The filler and control Pods run in FILL_NS, a namespace the test creates
 # and deletes. IMAGE is any image that can sleep. For a test cluster.
@@ -17,6 +21,7 @@ set -euo pipefail
 
 K=${KUBECTL:-kubectl}
 NS=${NS:-lumen}
+TRAEFIK_NS=${TRAEFIK_NS:-traefik}
 FILL_NS=${FILL_NS:-priority-test}
 IMAGE=${IMAGE:-192.168.2.2:5000/redis:7.4.12-alpine@sha256:52d1ea8a654b10f06af3ecda4e9dbcd035c7868b5c49ee7975de917f81de13db}
 
@@ -28,8 +33,10 @@ fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "  ok: $*"; }
 
 RESCALE=""
+RESCALE_TRAEFIK=""
 cleanup() {
   [ -z "$RESCALE" ] || kc -n "$NS" scale rollout lumen-api --replicas="$RESCALE" >/dev/null 2>&1 || true
+  [ -z "$RESCALE_TRAEFIK" ] || kc -n "$TRAEFIK_NS" scale deployment traefik --replicas="$RESCALE_TRAEFIK" >/dev/null 2>&1 || true
   kc delete namespace "$FILL_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -61,6 +68,7 @@ spec:
   $class
   $select
   terminationGracePeriodSeconds: 0
+  automountServiceAccountToken: false  # kyverno-policies/07 (#26)
   securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: c
@@ -74,16 +82,21 @@ phase() { kc -n "$FILL_NS" get pod "$1" -o jsonpath='{.status.phase}'; }
 
 kc create namespace "$FILL_NS" --dry-run=client -o yaml | kc apply -f - >/dev/null
 
+# fill ROUND: a filler Pod on every node with room, leaving 50m (less than
+# the 100m of a lumen-api pod and the 200m of a Traefik pod)
+fill() {
+  local n=0 node free
+  for node in $(kc get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    n=$((n + 1))
+    free=$(free_millicores "$node")
+    [ "$free" -gt 150 ] || continue
+    pod "fill-$1-$n" "$((free - 50))m" "" "$node"
+  done
+  kc -n "$FILL_NS" wait pod -l app=priority-test --for=condition=Ready --timeout=180s >/dev/null
+}
+
 echo "== 1. Fill every node"
-n=0
-for node in $(kc get nodes -o jsonpath='{.items[*].metadata.name}'); do
-  n=$((n + 1))
-  free=$(free_millicores "$node")
-  # Leave 50m: less than the 100m of a lumen-api pod
-  [ "$free" -gt 150 ] || continue
-  pod "fill-$n" "$((free - 50))m" "" "$node"
-done
-kc -n "$FILL_NS" wait pod -l app=priority-test --for=condition=Ready --timeout=180s >/dev/null
+fill 1
 ok "$(kc -n "$FILL_NS" get pods --no-headers | wc -l | tr -d ' ') filler Pods running, priority 0"
 
 echo "== 2. Control: priority 0 evicts nothing"
@@ -116,5 +129,20 @@ left=$(kc -n "$FILL_NS" get pods -l app=priority-test -o jsonpath='{.items[*].me
 ok "lumen-api at $want ready pods; filler Pods before [$fillers], after [$left]"
 kc -n "$NS" scale rollout lumen-api --replicas="$RESCALE" >/dev/null
 RESCALE=""
+
+echo "== 5. One more Traefik replica"
+[ "$(kc -n "$TRAEFIK_NS" get deployment traefik -o jsonpath='{.spec.template.spec.priorityClassName}')" = lumen-platform ] \
+  || fail "Traefik has no lumen-platform class: helm upgrade with traefik-helm/values.yaml first"
+fill 2
+fillers=$(kc -n "$FILL_NS" get pods -l app=priority-test -o jsonpath='{.items[*].metadata.name}')
+want=$(( $(kc -n "$TRAEFIK_NS" get deployment traefik -o jsonpath='{.spec.replicas}') + 1 ))
+RESCALE_TRAEFIK=$((want - 1))
+kc -n "$TRAEFIK_NS" scale deployment traefik --replicas="$want" >/dev/null
+kc -n "$TRAEFIK_NS" rollout status deployment traefik --timeout=180s >/dev/null || fail "Traefik did not get to $want ready pods"
+left=$(kc -n "$FILL_NS" get pods -l app=priority-test -o jsonpath='{.items[*].metadata.name}')
+[ "$left" != "$fillers" ] || fail "Traefik has $want pods, but no filler Pod was evicted: the test did not exercise preemption"
+ok "Traefik at $want ready pods; filler Pods before [$fillers], after [$left]"
+kc -n "$TRAEFIK_NS" scale deployment traefik --replicas="$RESCALE_TRAEFIK" >/dev/null
+RESCALE_TRAEFIK=""
 
 echo "PASS"

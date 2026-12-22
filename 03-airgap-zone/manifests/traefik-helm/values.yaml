@@ -22,6 +22,11 @@ podDisruptionBudget:
   enabled: true
   minAvailable: 1
 
+# Every ingress route goes through Traefik (issue #22). The class must exist
+# before the install: a Pod naming a missing class is refused at creation.
+# This release is installed by hand (README.md, step 0), outside ArgoCD
+priorityClassName: lumen-platform
+
 service:
   type: LoadBalancer
 

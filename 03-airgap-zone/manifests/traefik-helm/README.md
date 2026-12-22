@@ -12,6 +12,18 @@ For comprehensive documentation, see: **[docs/traefik.md](../../../../docs/traef
 
 ## Deployment Workflow
 
+### 0. PriorityClasses
+
+`values.yaml` puts Traefik in `lumen-platform` (issue #22). A Pod naming a
+class that does not exist is refused at creation, and this release is
+installed before ArgoCD syncs `lumen-scheduling`. Create the classes first;
+ArgoCD takes them over later from the same file:
+
+```bash
+kubectl apply -f ../scheduling/01-priority-classes.yaml
+kubectl get priorityclass lumen-platform
+```
+
 ### 1. Generate TLS Certificates
 
 ```bash
