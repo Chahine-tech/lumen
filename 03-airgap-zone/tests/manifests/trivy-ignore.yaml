@@ -31,9 +31,6 @@ misconfigurations:
     statement: "No securityContext set yet (issue 29)."
 
   # cert-generation Job (03-airgap-zone/manifests/traefik/02-cert-generation-job.yaml)
-  - id: KSV041
-    paths: ["app-traefik.yaml"]
-    statement: "Writes the airgap-tls Secret into five namespaces. A Role per namespace would replace the ClusterRole; not done yet."
   - id: KSV014
     paths: ["app-traefik.yaml"]
     statement: "Installs openssl and writes the certificates at run time; not tested with a read-only root filesystem yet."

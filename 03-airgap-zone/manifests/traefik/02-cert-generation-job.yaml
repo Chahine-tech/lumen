@@ -78,14 +78,15 @@ data:
     openssl x509 -in tls.crt -text -noout | grep -A2 "Subject Alternative Name"
 
     # 7. Create Kubernetes TLS Secret in all namespaces that have HTTPS IngressRoutes
+    # The namespace goes in the command: the YAML of --dry-run without -n has
+    # no namespace line, so the former sed changed nothing and every copy
+    # went to traefik, where the Job runs (issue #26, measured on k3d)
     echo "7️⃣  Creating Kubernetes Secret in all required namespaces..."
-    kubectl create secret tls airgap-tls \
-      --cert=tls.crt \
-      --key=tls.key \
-      --dry-run=client -o yaml > /tmp/secret.yaml
-
     for ns in traefik monitoring argocd gitea lumen; do
-      sed "s/namespace: .*/namespace: $ns/" /tmp/secret.yaml | kubectl apply -f -
+      kubectl create secret tls airgap-tls -n "$ns" \
+        --cert=tls.crt \
+        --key=tls.key \
+        --dry-run=client -o yaml | kubectl apply -f -
       echo "  ✓ airgap-tls created in namespace $ns"
     done
 
@@ -162,26 +163,168 @@ metadata:
   name: cert-generator
   namespace: traefik
 
+# One Role per namespace the script writes to, for the two objects it
+# writes (issue #26). It had a ClusterRole on every Secret and ConfigMap of
+# the cluster: it could read the Secrets of vault and the PostgreSQL
+# credentials of lumen (measured with kubectl auth can-i on k3d)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: cert-generator
+  namespace: traefik
 rules:
+  # create cannot be limited by name: a new Secret, which it cannot read back
+  # unless it is airgap-tls
   - apiGroups: [""]
-    resources: ["secrets", "configmaps"]
-    verbs: ["create", "get", "patch", "update"]
-
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airgap-tls"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["airgap-ca"]
+    verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: cert-generator
+  namespace: traefik
 subjects:
   - kind: ServiceAccount
     name: cert-generator
     namespace: traefik
 roleRef:
-  kind: ClusterRole
+  kind: Role
+  name: cert-generator
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-generator
+  namespace: monitoring
+rules:
+  # create cannot be limited by name: a new Secret, which it cannot read back
+  # unless it is airgap-tls
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airgap-tls"]
+    verbs: ["get", "patch", "update"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-generator
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: cert-generator
+    namespace: traefik
+roleRef:
+  kind: Role
+  name: cert-generator
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-generator
+  namespace: argocd
+rules:
+  # create cannot be limited by name: a new Secret, which it cannot read back
+  # unless it is airgap-tls
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airgap-tls"]
+    verbs: ["get", "patch", "update"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-generator
+  namespace: argocd
+subjects:
+  - kind: ServiceAccount
+    name: cert-generator
+    namespace: traefik
+roleRef:
+  kind: Role
+  name: cert-generator
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-generator
+  namespace: gitea
+rules:
+  # create cannot be limited by name: a new Secret, which it cannot read back
+  # unless it is airgap-tls
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airgap-tls"]
+    verbs: ["get", "patch", "update"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-generator
+  namespace: gitea
+subjects:
+  - kind: ServiceAccount
+    name: cert-generator
+    namespace: traefik
+roleRef:
+  kind: Role
+  name: cert-generator
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-generator
+  namespace: lumen
+rules:
+  # create cannot be limited by name: a new Secret, which it cannot read back
+  # unless it is airgap-tls
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airgap-tls"]
+    verbs: ["get", "patch", "update"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-generator
+  namespace: lumen
+subjects:
+  - kind: ServiceAccount
+    name: cert-generator
+    namespace: traefik
+roleRef:
+  kind: Role
   name: cert-generator
   apiGroup: rbac.authorization.k8s.io
