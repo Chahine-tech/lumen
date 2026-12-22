@@ -1,6 +1,8 @@
 #!/bin/bash
 # Admission tests for the lumen-* Kyverno ValidatingPolicies
-# (03-airgap-zone/manifests/kyverno-policies/02 to 05).
+# (03-airgap-zone/manifests/kyverno-policies/02 to 05). The registry,
+# latest-tag and resources rules cover every namespace but their exclusions
+# (issue #26); the labels rule covers lumen only.
 #
 # Each case is sent with `kubectl apply --dry-run=server`: the admission
 # webhooks run, nothing is created. A case passes when the verdict (allow or
@@ -62,7 +64,9 @@ R="192.168.2.2:5000"; FULL='{requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 5
 echo "== registry"
 pod p1 lumen docker.io/library/nginx:1.27 | check deny  "lumen pod, external image"
 pod p2 default nginx:1.27                 | check deny  "default pod, external image"
-pod p3 kube-public nginx:1.27                   | check allow "kube-public, external image (out of scope)"
+pod p3 monitoring nginx:1.27                    | check deny  "monitoring, external image (every namespace since #26)"
+pod p6 kube-system nginx:1.27                   | check allow "kube-system, external image (excluded)"
+pod p7 kube-public nginx:1.27                   | check allow "kube-public, external image (excluded)"
 pod p4 lumen $R/redis:7.4.1               | check allow "lumen pod, internal image"
 pod p5 lumen $R/redis:7.4.1 busybox:1.37  | check deny  "lumen pod, external init container"
 workload Deployment d1 lumen '{app: a, tier: t}' nginx:1.27 "$FULL" | check deny "lumen Deployment, external image (autogen)"
@@ -72,19 +76,23 @@ pod l2 lumen $R/redis                     | check deny  "no tag behind a registr
 pod l3 lumen $R/redis:7.4.1 $R/busybox:latest | check deny "init container :latest"
 pod l4 lumen $R/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000 | check allow "digest only"
 pod l5 lumen $R/redis:latest-ish          | check allow "tag that only starts with latest"
-pod l6 kube-public redis:latest                 | check allow "kube-public (out of scope)"
+pod l6 monitoring $R/redis:latest               | check deny  "monitoring :latest (every namespace since #26)"
+pod l7 kube-system $R/redis:latest              | check allow "kube-system :latest (excluded)"
 workload StatefulSet s1 lumen '{app: a, tier: t}' $R/redis:latest "$FULL" | check deny "lumen StatefulSet :latest (autogen)"
 echo "== labels"
 workload Deployment w1 lumen '{app: a}' $R/redis:7.4.1 "$FULL"          | check deny  "Deployment missing tier"
 workload StatefulSet w2 lumen '{tier: t}' $R/redis:7.4.1 "$FULL"        | check deny  "StatefulSet missing app"
 workload Deployment w3 lumen '{app: a, tier: t}' $R/redis:7.4.1 "$FULL" | check allow "Deployment with app and tier"
-workload Deployment w4 kube-public '{}' nginx:1.27 none                       | check allow "kube-public (out of scope)"
+workload Deployment w4 kube-public '{}' $R/redis:7.4.1 "$FULL"               | check allow "kube-public without labels (labels are lumen-only)"
 echo "== resources"
 workload Deployment r1 lumen '{app: a, tier: t}' $R/redis:7.4.1 none | check deny "no resources at all"
 workload Deployment r2 lumen '{app: a, tier: t}' $R/redis:7.4.1 '{requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}' | check deny "missing CPU limit"
 workload DaemonSet r3 lumen '{app: a, tier: t}' $R/redis:7.4.1 "$FULL" | check allow "DaemonSet with full resources"
-echo "== scope after the selector fix"
-pod d1 default $R/redis:latest           | check allow "default pod, internal :latest (latest rule is lumen-only)"
-workload Deployment d2 default '{}' $R/redis:7.4.1 none | check allow "default Deployment without labels or resources (lumen-only rules)"
+workload Deployment r4 vault '{}' $R/redis:7.4.1 none      | check deny  "vault, no resources (every namespace since #26)"
+workload Deployment r5 monitoring '{}' $R/redis:7.4.1 none  | check allow "monitoring, no resources (excluded: charts without limits)"
+echo "== scope (every namespace since #26)"
+pod d1 default $R/redis:latest           | check deny  "default pod, internal :latest"
+workload Deployment d2 default '{}' $R/redis:7.4.1 none | check deny  "default Deployment without resources"
+workload Deployment d4 default '{}' $R/redis:7.4.1 "$FULL" | check allow "default Deployment without labels (labels are lumen-only)"
 workload Deployment d3 default '{}' nginx:1.27 none     | check deny  "default Deployment, external image (registry covers default)"
 echo; p=$(grep -c pass $RES); f=$(grep -c fail $RES); echo "passed=$p failed=$f"; [ "$f" -eq 0 ] && [ "$p" -gt 0 ]

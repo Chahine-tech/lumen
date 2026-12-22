@@ -96,10 +96,21 @@ Application `kyverno-policies`.
 | Policy | File | Kind | Scope | What it rejects |
 |---|---|---|---|---|
 | `verify-lumen-api-signature` | `01-verify-lumen-api-signature.yaml` | ClusterPolicy (verifyImages) | Pods in `lumen`, image `lumen-api` | lumen-api images without a valid Cosign signature |
-| `lumen-require-internal-registry` | `02-require-internal-registry.yaml` | ValidatingPolicy | Pods in `lumen` and `default` (+ autogen) | images outside `192.168.2.2:5000/`, containers and init containers |
-| `lumen-block-latest-tag` | `03-block-latest-tag.yaml` | ValidatingPolicy | Pods in `lumen` (+ autogen) | `:latest`, or no tag; a digest is accepted |
+| `lumen-require-internal-registry` | `02-require-internal-registry.yaml` | ValidatingPolicy | Pods in every namespace but the system ones (+ autogen) | images outside `192.168.2.2:5000/`, containers and init containers |
+| `lumen-block-latest-tag` | `03-block-latest-tag.yaml` | ValidatingPolicy | Pods in every namespace but the system ones (+ autogen) | `:latest`, or no tag; a digest is accepted |
 | `lumen-require-app-labels` | `04-require-app-labels.yaml` | ValidatingPolicy | Deployments, StatefulSets, DaemonSets in `lumen` | missing `app` or `tier` label |
-| `lumen-require-resources` | `05-require-resources.yaml` | ValidatingPolicy | Deployments, StatefulSets, DaemonSets in `lumen` | a container without CPU and memory requests and limits |
+| `lumen-require-resources` | `05-require-resources.yaml` | ValidatingPolicy | Deployments, StatefulSets, DaemonSets in every namespace but the system ones, `monitoring`, `argocd` and `metallb-system` | a container without CPU and memory requests and limits |
+
+The system namespaces are `kube-system`, `kube-public`, `kube-node-lease`
+and `kyverno`: the `resourceFilters` of Kyverno leave out the last three
+anyway, and the K3s system pods of `kube-system` name their upstream images.
+`monitoring`, `argocd` and `metallb-system` are left out of the resources rule
+because their upstream manifests set no limits (Grafana, node-exporter,
+kube-state-metrics, Loki, Alloy; the ArgoCD install manifest; the MetalLB
+chart). Before widening (issue #26), the Kyverno CLI ran the policies on every
+rendered workload and on those the scripts install: no other one was
+refused, but for the Helm test hook of VSO (`vault-secrets-operator-test`,
+an image without a tag), which the latest-tag rule refuses.
 
 "autogen" means the Pod rule is also applied to Deployments, StatefulSets and
 DaemonSets, so a bad image is rejected when the workload is created (an
@@ -161,8 +172,8 @@ make test-policies
 ```
 
 `make test-policies` runs `03-airgap-zone/tests/kyverno/admission-tests.sh`
-against the current kubectl context: 23 cases, each with its expected verdict
-(allow or deny), including the out-of-scope namespaces.
+against the current kubectl context: 29 cases, each with its expected verdict
+(allow or deny), including the excluded namespaces.
 
 The same cases run without a cluster on every push (`make check-policies`,
 `scripts/check/policies.sh`): `kyverno test` on

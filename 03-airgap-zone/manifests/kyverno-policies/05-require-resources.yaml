@@ -1,5 +1,5 @@
-# Containers of workload controllers in lumen must set CPU and memory
-# requests and limits
+# Containers of workload controllers must set CPU and memory requests and
+# limits, in every namespace but those listed in matchConditions (issue #26)
 #
 # Migrated from the Gatekeeper constraint require-resources
 # (K8sRequiredResources): same kinds (Deployment, StatefulSet, DaemonSet),
@@ -23,8 +23,13 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [deployments, statefulsets, daemonsets]
   matchConditions:
-    - name: lumen-and-kafka-only
-      expression: request.namespace in ['lumen', 'kafka']
+    # Every namespace but the system ones (as 02), and those whose upstream
+    # manifests set no limits (issue #26, Kyverno CLI on every workload):
+    # monitoring (Grafana, node-exporter, kube-state-metrics, Loki, Alloy),
+    # argocd (the install manifest) and metallb-system (the chart). Setting
+    # their limits would let them in
+    - name: cluster-wide-but-unbounded-charts
+      expression: "!(request.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'kyverno', 'monitoring', 'argocd', 'metallb-system'])"
   variables:
     - name: incomplete
       expression: >-

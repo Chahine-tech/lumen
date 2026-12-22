@@ -32,8 +32,13 @@ spec:
     podControllers:
       controllers: [deployments, statefulsets, daemonsets]
   matchConditions:
-    - name: lumen-and-kafka-only
-      expression: request.namespace in ['lumen', 'kafka']
+    # Every namespace but kube-system (the K3s system pods name their
+    # upstream images), kyverno, and kube-public and kube-node-lease, which
+    # the resourceFilters of Kyverno leave out anyway (issue #26). Measured
+    # with the Kyverno CLI on every rendered workload and on those installed
+    # by scripts: none is refused at this scope
+    - name: cluster-wide
+      expression: "!(request.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'kyverno'])"
   variables:
     - name: images
       expression: >-
