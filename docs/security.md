@@ -100,6 +100,8 @@ Application `kyverno-policies`.
 | `lumen-block-latest-tag` | `03-block-latest-tag.yaml` | ValidatingPolicy | Pods in every namespace but the system ones (+ autogen) | `:latest`, or no tag; a digest is accepted |
 | `lumen-require-app-labels` | `04-require-app-labels.yaml` | ValidatingPolicy | Deployments, StatefulSets, DaemonSets in `lumen` | missing `app` or `tier` label |
 | `lumen-require-resources` | `05-require-resources.yaml` | ValidatingPolicy | Deployments, StatefulSets, DaemonSets in every namespace but the system ones, `monitoring`, `argocd` and `metallb-system` | a container without CPU and memory requests and limits |
+| `lumen-restrict-vault-serviceaccounts` | `06-restrict-vault-serviceaccounts.yaml` | ValidatingPolicy | Pods in every namespace the webhook sees (+ autogen) | a Pod running as a ServiceAccount meant for Vault logins only |
+| `lumen-no-default-serviceaccount-token` | `07-no-default-serviceaccount-token.yaml` | ValidatingPolicy | Pods in every namespace but the system ones, no autogen | a Pod running as the `default` ServiceAccount with its API token mounted |
 
 The system namespaces are `kube-system`, `kube-public`, `kube-node-lease`
 and `kyverno`: the `resourceFilters` of Kyverno leave out the last three
@@ -111,6 +113,19 @@ chart). Before widening (issue #26), the Kyverno CLI ran the policies on every
 rendered workload and on those the scripts install: no other one was
 refused, but for the Helm test hook of VSO (`vault-secrets-operator-test`,
 an image without a tag), which the latest-tag rule refuses.
+
+`lumen-no-default-serviceaccount-token` looks for the token volume the API
+server adds to the Pod, so it has no autogen: a Deployment on the default
+ServiceAccount with its token is accepted, and its ReplicaSet then fails to
+create the Pods (`FailedCreate` naming the policy, measured on k3d).
+
+Not enforced, measured on the rendered workloads (issue #26): liveness and
+readiness probes, and `readOnlyRootFilesystem`. Many upstream charts lack
+one or both (in `monitoring`, `chaos-mesh`, `gitea`, `vault`,
+`vault-secrets-operator`; `falco` has its probes but no read-only root), so
+a rule would refuse their next update.
+`hostPath`, host network and privileged containers are refused by Pod
+Security in every namespace but the `privileged` ones (see Layer 2).
 
 "autogen" means the Pod rule is also applied to Deployments, StatefulSets and
 DaemonSets, so a bad image is rejected when the workload is created (an
@@ -172,7 +187,7 @@ make test-policies
 ```
 
 `make test-policies` runs `03-airgap-zone/tests/kyverno/admission-tests.sh`
-against the current kubectl context: 29 cases, each with its expected verdict
+against the current kubectl context: 32 cases, each with its expected verdict
 (allow or deny), including the excluded namespaces.
 
 The same cases run without a cluster on every push (`make check-policies`,
