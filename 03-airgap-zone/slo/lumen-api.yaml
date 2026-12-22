@@ -7,8 +7,10 @@
 # manifests/kube-prometheus-stack/lumen-api-slo-rules.yaml (synced by ArgoCD).
 #
 # SLI conventions:
-#   - app="lumen-api" comes from the ServiceMonitor relabeling (same selector
-#     as the Argo Rollouts canary AnalysisTemplate)
+#   - app="lumen-api" comes from targetLabels in the ServiceMonitor
+#     (servicemonitors/lumen-api.yaml), the app label of the Service; same
+#     selector as the Argo Rollouts canary AnalysisTemplate. Until December 2026
+#     the ServiceMonitor had none, and these rules matched no series
 #   - latency threshold 250ms matches the le="0.25" default histogram bucket
 apiVersion: sloth.slok.dev/v1
 kind: PrometheusServiceLevel

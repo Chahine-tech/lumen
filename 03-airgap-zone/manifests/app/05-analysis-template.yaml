@@ -9,8 +9,12 @@ spec:
       # Evaluate every 1 minute, for 5 checks total (~5 min)
       interval: 1m
       count: 5
-      # Must stay >= 95% success rate (default(1.0) guards against empty result / no traffic yet)
-      successCondition: "default(result, 1.0) >= 0.95"
+      # Must stay >= 95% success rate. Prometheus results are a vector
+      # ([]float64): result[0] is the value, and an empty result (no traffic
+      # yet) passes. The former default(result, 1.0) >= 0.95 ended every
+      # measurement in Error ("invalid operation: []float64 >= float64",
+      # measured on k3d), so this step could never succeed
+      successCondition: "len(result) == 0 || result[0] >= 0.95"
       # 3 consecutive failures → rollback
       failureLimit: 3
       provider:
