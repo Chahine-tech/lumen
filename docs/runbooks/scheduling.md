@@ -22,7 +22,7 @@ and an unsigned lumen-api image.
 
 | Class | Value | Used by |
 |---|---|---|
-| `lumen-platform` | 100000 | Kyverno |
+| `lumen-platform` | 100000 | Kyverno, Traefik |
 | `lumen-data` | 50000 | lumen-db (CloudNativePG), Redis |
 | `lumen-app` | 10000 | lumen-api |
 | `lumen-batch` | 1000, never evicts | the migration Job |
@@ -41,7 +41,16 @@ evicts Pods of a lower class to place a higher one.
    kubectl apply -f 03-airgap-zone/manifests/argocd/24-application-scheduling.yaml
    kubectl get priorityclass | grep lumen-
    ```
-2. **lumen-db**: CloudNativePG puts the class on new instances only. Its
+2. **Traefik** is installed by Helm, by hand, outside ArgoCD
+   (`manifests/traefik-helm/README.md`). On a new cluster, its step 0
+   creates the classes before the install. On a running one, once the
+   classes exist, `helm upgrade` with `traefik-helm/values.yaml` (README,
+   "Helm Operations"): the Deployment rolls its pods into `lumen-platform`.
+
+   ```bash
+   kubectl -n traefik get pods -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority
+   ```
+3. **lumen-db**: CloudNativePG puts the class on new instances only. Its
    existing instances keep none until restarted. A rolling restart:
 
    ```bash
@@ -88,13 +97,18 @@ repository:
 | Every node filled with priority 0 Pods, then one more of priority 0 | stays Pending |
 | Same, a `lumen-batch` Pod | stays Pending, nothing evicted |
 | Same, lumen-api scaled up by one | evicts a filler Pod (`Preempted`), ready |
+| Nodes filled again, Traefik scaled up by one | a filler Pod is gone, Traefik ready |
+| Same, Traefik installed without the class (control) | stays Pending |
 | A Pod without resources in lumen | gets the defaults of the LimitRange |
 | A container asking for 2 CPU and 2 Gi | refused by the LimitRange |
 | lumen-api scaled to 40 | 30 pods, then `exceeded quota` |
 | lumen-db with the class, existing instances | none until the annotation above |
 
-`tests/scheduling/priority-test.sh` runs the four priority cases.
+`tests/scheduling/priority-test.sh` runs the priority cases. The Traefik
+rows: 22 December 2026, Traefik 3.6.8 from chart 39.0.1 with
+`traefik-helm/values.yaml`; the filler image was busybox 1.37 imported under
+`192.168.2.2:5000` (`IMAGE=` of the script).
 
 Not tested: the lab; a node under memory or disk pressure, where the
-kubelet also weighs the priority when it evicts; Traefik has no class: it
-is installed by a script outside ArgoCD, possibly before the classes exist.
+kubelet also weighs the priority when it evicts; step 0 of the Traefik
+README on a new cluster.
