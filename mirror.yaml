@@ -152,6 +152,10 @@ images:
   - source: ghcr.io/kyverno/kyvernopre:v1.18.1
     digest: sha256:aa198c1f2c75e77dc88c0fc77d779e89e5f300d4dc9bbd822220be968cb92cce
 
+  # prometheus-adapter: metrics of the lumen-api HPA (issue #22)
+  - source: registry.k8s.io/prometheus-adapter/prometheus-adapter:v0.12.0
+    digest: sha256:444d30426be01998b416370fed92b9a9543d1de1a458eb3c3d9c7eb63c07e9cb
+
   # Loki, Alloy, Tempo
   - source: docker.io/grafana/loki:3.6.5
     digest: sha256:f92deafba1587be4cbf5760444c336aca4ced066fbe3bb2211dac5be8d137561

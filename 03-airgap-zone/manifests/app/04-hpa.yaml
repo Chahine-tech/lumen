@@ -10,6 +10,9 @@ spec:
     name: lumen-api
   minReplicas: 2
   maxReplicas: 10
+  # The HPA takes the larger of the two counts (issue #22). Memory is not a
+  # signal: the Go heap rarely shrinks back, and GOMEMLIMIT holds it below
+  # the limit
   metrics:
     - type: Resource
       resource:
@@ -17,12 +20,17 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
+    # Requests per second per pod, served by prometheus-adapter
+    # (prometheus-adapter-helm/values-airgap-override.yaml), probes excluded.
+    # On k3d a pod served about 350 per second of /hello or GET /items at
+    # 60m of CPU: 200 asks for a pod before the CPU target of 70m
+    - type: Pods
+      pods:
+        metric:
+          name: lumen_http_requests_per_second
         target:
-          type: Utilization
-          averageUtilization: 80
+          type: AverageValue
+          averageValue: "200"
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 30

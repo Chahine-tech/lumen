@@ -1,0 +1,64 @@
+# prometheus-adapter (issue #22): serves custom.metrics.k8s.io from
+# Prometheus, so that the HPA of lumen-api (app/04-hpa.yaml) scales on the
+# requests it serves. Resource metrics (metrics.k8s.io, CPU and memory) stay
+# with the metrics-server of K3s: no resource rules here.
+#
+# Vendored chart prometheus-adapter 5.5.0 (ghcr.io/prometheus-community),
+# synced by argocd/25-application-prometheus-adapter.yaml.
+
+image:
+  repository: 192.168.2.2:5000/prometheus-adapter/prometheus-adapter
+  tag: "v0.12.0@sha256:444d30426be01998b416370fed92b9a9543d1de1a458eb3c3d9c7eb63c07e9cb"
+
+prometheus:
+  url: http://kube-prometheus-stack-prometheus.monitoring.svc
+  port: 9090
+
+# While the APIService is registered and no replica answers, the API server
+# reports custom.metrics.k8s.io unavailable: the HPA loses this metric, and
+# deleting a namespace waits on the group. Two replicas, one per node, a PDB,
+# and the platform class
+replicas: 2
+topologySpreadConstraints:
+  - labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: prometheus-adapter
+    maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+priorityClassName: lumen-platform
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+rules:
+  # The default rules expose every container_* and namespaced series: only
+  # what the HPA reads
+  default: false
+  custom:
+    # Requests per second per lumen-api pod, without the kubelet probes:
+    # all of them minus the probes. A filter alone returns no value for a pod
+    # that served only probes, and while a metric of the HPA has no value,
+    # the HPA does not scale down. The route is in exported_endpoint: the
+    # ServiceMonitor sets the target label endpoint (the port name), which
+    # renames the label of the app
+    - seriesQuery: 'http_requests_total{namespace="lumen",pod!=""}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+          pod: {resource: pod}
+      name:
+        matches: ^http_requests_total$
+        as: lumen_http_requests_per_second
+      metricsQuery: >-
+        sum(rate(<<.Series>>{<<.LabelMatchers>>}[2m])) by (<<.GroupBy>>)
+        - sum(rate(<<.Series>>{<<.LabelMatchers>>,exported_endpoint=~"GET /(livez|readyz)"}[2m]))
+        by (<<.GroupBy>>)

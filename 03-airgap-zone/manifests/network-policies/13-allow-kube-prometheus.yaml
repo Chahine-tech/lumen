@@ -383,6 +383,47 @@ spec:
         - protocol: TCP
           port: 9090
 
+    # From prometheus-adapter: the metrics of the HPA (issue #22). Today
+    # prometheus-allow-traefik (11-allow-traefik.yaml) also opens 9090 to
+    # every namespace; without that rule, this one is what lets the adapter
+    # in (measured on k3d)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus-adapter
+      ports:
+        - protocol: TCP
+          port: 9090
+
+---
+# prometheus-adapter egress (issue #22): Prometheus, and the API server for
+# its discovery and the delegated authentication of the API server's calls.
+# DNS comes from allow-dns. The API server reaches it on 6443: no ingress
+# policy selects it
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-adapter-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus-adapter
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+    # API server (after DNAT: the node on 6443)
+    - ports:
+        - protocol: TCP
+          port: 6443
+
 ---
 # Allow ingress to Grafana from Traefik
 apiVersion: networking.k8s.io/v1

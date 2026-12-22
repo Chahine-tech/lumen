@@ -107,6 +107,7 @@ argocd_apps:
   - "06-application-network-policies.yaml"
   - "07-application-traefik.yaml"
   - "08-application-kube-prometheus.yaml"
+  - "25-application-prometheus-adapter.yaml"  # metrics of the lumen-api HPA (issue #22)
   - "09-application-loki.yaml"
   - "10-application-alloy.yaml"
   - "12-application-tempo.yaml"
