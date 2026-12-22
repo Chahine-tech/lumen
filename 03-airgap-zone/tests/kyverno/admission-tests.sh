@@ -1,6 +1,6 @@
 #!/bin/bash
 # Admission tests for the lumen-* Kyverno ValidatingPolicies
-# (03-airgap-zone/manifests/kyverno-policies/02 to 05). The registry,
+# (03-airgap-zone/manifests/kyverno-policies/02 to 05, and 07). The registry,
 # latest-tag and resources rules cover every namespace but their exclusions
 # (issue #26); the labels rule covers lumen only.
 #
@@ -95,4 +95,8 @@ pod d1 default $R/redis:latest           | check deny  "default pod, internal :l
 workload Deployment d2 default '{}' $R/redis:7.4.1 none | check deny  "default Deployment without resources"
 workload Deployment d4 default '{}' $R/redis:7.4.1 "$FULL" | check allow "default Deployment without labels (labels are lumen-only)"
 workload Deployment d3 default '{}' nginx:1.27 none     | check deny  "default Deployment, external image (registry covers default)"
+echo "== default ServiceAccount token (07; default leaves the token on its default ServiceAccount)"
+pod t1 default $R/redis:7.4.1 | check deny  "default, default ServiceAccount with its token"
+pod t2 default $R/redis:7.4.1 | awk '{print} /^spec:$/{print "  automountServiceAccountToken: false"}' | check allow "default, automountServiceAccountToken false"
+pod t3 lumen $R/redis:7.4.1   | check allow "lumen, default ServiceAccount (its namespace disables the token)"
 echo; p=$(grep -c pass $RES); f=$(grep -c fail $RES); echo "passed=$p failed=$f"; [ "$f" -eq 0 ] && [ "$p" -gt 0 ]
