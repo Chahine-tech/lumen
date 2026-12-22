@@ -1,4 +1,4 @@
-# Scheduling: spread, priorities, quotas
+# Scheduling: spread, priorities, quotas, autoscaling
 
 Issue #22. What keeps lumen-api and the admission chain up when a node goes,
 and what decides who stays when the cluster is short of room.
@@ -64,6 +64,44 @@ evicts Pods of a lower class to place a higher one.
    restarted without a switchover`): PostgreSQL is unavailable for writes
    while it restarts.
 
+## Autoscaling
+
+`manifests/app/04-hpa.yaml` scales lumen-api from 2 to 10 pods on the larger
+of two counts:
+
+- CPU at 70% of the request (metrics-server of K3s);
+- 200 requests per second per pod, probes excluded
+  (`lumen_http_requests_per_second`).
+
+Memory is not a signal: the Go heap rarely shrinks back.
+
+The request rate comes from Prometheus through prometheus-adapter
+(`manifests/prometheus-adapter-helm`, `argocd/25-application-prometheus-adapter.yaml`),
+which serves `custom.metrics.k8s.io` and nothing else. On k3d, a pod served
+about 350 requests per second of `/hello` or `GET /items` at 60m of CPU:
+200 asks for a pod before the CPU target.
+
+```bash
+kubectl -n lumen get hpa lumen-api
+kubectl get apiservice v1beta1.custom.metrics.k8s.io
+kubectl get --raw "/apis/custom.metrics.k8s.io/v1beta1/namespaces/lumen/pods/*/lumen_http_requests_per_second"
+```
+
+**When the adapter is down**, the APIService reports `False
+(MissingEndpoints)` and:
+
+- the HPA cannot read the rate: it still scales up on CPU, but does not
+  scale down (Kubernetes documentation, read on 22 December 2026);
+- deleting any namespace stays `Terminating` with
+  `NamespaceDeletionDiscoveryFailure` on `custom.metrics.k8s.io`, until the
+  adapter answers again (measured on k3d).
+
+It runs two replicas, one per node, with a PDB and `lumen-platform`.
+
+The APIService is registered with `insecureSkipTLSVerify: true` (the chart
+default without its cert-manager option): the API server does not check the
+certificate of the adapter.
+
 ## Quota and defaults in lumen
 
 `manifests/app/08-resource-limits.yaml`:
@@ -103,6 +141,13 @@ repository:
 | A container asking for 2 CPU and 2 Gi | refused by the LimitRange |
 | lumen-api scaled to 40 | 30 pods, then `exceeded quota` |
 | lumen-db with the class, existing instances | none until the annotation above |
+| lumen-api at 2 pods, about 700 requests per second (two busybox loops) | 3 then 4 pods, `pods metric lumen_http_requests_per_second above target`; CPU stayed at 65% at most |
+| Load stopped | back to 2 pods in 7 minutes, `All metrics below target` |
+| prometheus-adapter at 0 replicas, a namespace deleted | `Terminating`, `NamespaceDeletionDiscoveryFailure`; gone 45 seconds after the adapter came back |
+
+The autoscaling rows: 22 December 2026, prometheus-adapter 0.12.0 (by tag:
+the k3d nodes cannot pull the digest of `values-airgap-override.yaml` from
+`192.168.2.2:5000`) and metrics-server 0.8.0 installed for the test.
 
 `tests/scheduling/priority-test.sh` runs the priority cases. The Traefik
 rows: 22 December 2026, Traefik 3.6.8 from chart 39.0.1 with

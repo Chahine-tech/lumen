@@ -73,8 +73,12 @@ def main(root, out):
         target = os.path.join(out, f"app-{name}.yaml")
         if os.path.exists(os.path.join(path, "Chart.yaml")):
             helm = src.get("helm", {})
+            # --api-versions: ArgoCD renders with the API versions of the
+            # cluster; helm template offline does not list
+            # apiregistration.k8s.io/v1, and prometheus-adapter then renders
+            # its APIService as v1beta1, which K3s 1.33 does not serve
             cmd = shlex.split(os.environ.get("HELM", "helm")) + ["template", helm.get("releaseName", name), path,
-                   "--namespace", ns, "--include-crds"]
+                   "--namespace", ns, "--include-crds", "--api-versions", "apiregistration.k8s.io/v1"]
             for v in helm.get("valueFiles", []):
                 cmd += ["-f", os.path.join(path, v)]
             if "values" in helm:
