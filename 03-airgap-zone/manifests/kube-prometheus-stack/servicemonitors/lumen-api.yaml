@@ -11,6 +11,11 @@ spec:
   selector:
     matchLabels:
       app: lumen-api
+  # Copies the app label of the Service onto every series. The SLO rules
+  # (slo/lumen-api.yaml) and the canary AnalysisTemplate select on
+  # app="lumen-api"; without it they matched no series (measured on k3d)
+  targetLabels:
+    - app
   endpoints:
     - port: admin
       path: /metrics
