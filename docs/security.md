@@ -440,6 +440,27 @@ EOF
 
 ---
 
+### RBAC written in this repository
+
+Besides the charts, the repository grants two sets of rights (issue #26):
+
+- `cert-manager-vault-token-request` (`vault/03-vault-issuer.yaml`): cert-manager
+  may request a token for one ServiceAccount, `cert-manager-vault-auth`
+  (`resourceNames`).
+- `cert-generator` (`traefik/02-cert-generation-job.yaml`): one Role per
+  namespace the Job writes to, for the `airgap-tls` Secret and, in `traefik`,
+  the `airgap-ca` ConfigMap. It was a ClusterRole on every Secret and
+  ConfigMap: `kubectl auth can-i` as its ServiceAccount answered yes to the
+  Secrets of `vault` and to `lumen-db-app` (k3d). Now no to both, and a Pod
+  with its token was refused the Secrets of `vault`. `create` cannot be limited by name: the Job may
+  create other Secrets in those namespaces, without reading them back.
+
+The Job had a bug of its own: its `sed` set the namespace of a YAML that had
+none, so the five copies of `airgap-tls` all went to `traefik`, and the Job
+still reported each one. It now passes `-n` to `kubectl create`; on k3d the
+five Secrets were written by one run, and without the RoleBinding of `gitea`
+the Job failed there (`Forbidden`).
+
 ## Layer 3: NetworkPolicies
 
 **What are NetworkPolicies?**
