@@ -102,7 +102,7 @@ Step 2 ships with v1.7.0, applied once that release is deployed: [release v1.7.0
    ```
 
 2. `app/03-lumen-api.yaml`, Rollout `strategy.canary.steps`, right after
-   `setWeight: 20`:
+   the first `setWeight` (5% since issue #21):
 
    ```yaml
    - analysis:       # smoke test against the canary pods

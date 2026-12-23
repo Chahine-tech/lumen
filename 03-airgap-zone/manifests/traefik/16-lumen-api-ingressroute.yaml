@@ -44,9 +44,11 @@ spec:
     # breaks, and the whole route then answers 404.
     - match: Host(`lumen-api.airgap.local`) && (Path(`/hello`) || Path(`/health`) || Path(`/events`) || Path(`/items`) || PathPrefix(`/items/`))
       kind: Rule
+      # Stable and canary by the weights of the Rollout (issue #21,
+      # app/09-traefik-service.yaml)
       services:
-        - name: lumen-api
-          port: 8080
+        - name: lumen-api-weighted
+          kind: TraefikService
       middlewares:
         - name: rate-limit
           namespace: traefik

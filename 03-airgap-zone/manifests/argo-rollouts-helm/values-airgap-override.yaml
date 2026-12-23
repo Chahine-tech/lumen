@@ -11,6 +11,13 @@ argo-rollouts:
       limits:
         cpu: 500m
         memory: 256Mi
+    # The lumen-api Rollout sets the weights of the TraefikService
+    # lumen-api-weighted (issue #21). The controller defaults to the API
+    # group traefik.containo.us, which the CRDs of the Traefik chart 39.0.1
+    # do not define
+    extraArgs:
+      - --traefik-api-group=traefik.io
+      - --traefik-api-version=traefik.io/v1alpha1
     # Rollout phases, for kube-prometheus-stack/argocd-rules.yaml (issue #25)
     metrics:
       enabled: true

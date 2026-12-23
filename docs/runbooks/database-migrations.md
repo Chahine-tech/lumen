@@ -15,7 +15,7 @@ git push ─▶ ArgoCD sync of lumen-app
               │    3. grants DML to lumen_runtime
               │    fails ─▶ the sync fails, the Rollout is not touched
               │
-              └─ Rollout lumen-api (canary 20% ─▶ 80% ─▶ 100%)
+              └─ Rollout lumen-api (canary 5% ─▶ 25% ─▶ 50% ─▶ 100%)
                    runs as lumen_runtime (DML only), checks the schema
                    version at startup
 ```

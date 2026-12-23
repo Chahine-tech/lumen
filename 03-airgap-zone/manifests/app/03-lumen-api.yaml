@@ -310,19 +310,42 @@ spec:
     canary:
       stableService: lumen-api-stable
       canaryService: lumen-api-canary
+      # Traefik splits the requests by weight (issue #21): the weights of
+      # the setWeight steps go to app/09-traefik-service.yaml, whatever the
+      # number of canary pods
+      trafficRouting:
+        traefik:
+          weightedTraefikServiceName: lumen-api-weighted
+      # After promotion, the old ReplicaSet stays up 60s while Traefik moves
+      # its requests to the new one
+      scaleDownDelaySeconds: 60
+      # After an abort, the canary pods stay up 30s: the weight is already
+      # back to 0, and their in-flight requests finish (the app's shutdown
+      # budget is 30s)
+      abortScaleDownDelaySeconds: 30
+      # Analysis of the canary pods only, against the SLOs
+      # (05-analysis-template.yaml); docs/runbooks/canary.md
       steps:
-        - setWeight: 20   # 20% canary, 80% stable
+        - setWeight: 5
         - analysis:       # smoke test against the canary pods (06-smoke-test-analysis.yaml)
             templates:
               - templateName: smoke-test
-        - analysis:       # auto-rollback if success rate < 95% for 3 consecutive checks
+        - setWeight: 25
+        - analysis:
             templates:
               - templateName: success-rate
-        - setWeight: 80   # 80% canary, 20% stable
-        - analysis:       # second check before full promotion
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - analysis:
             templates:
               - templateName: success-rate
-        - setWeight: 100  # full promotion
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
 
 ---
 # Schema migration, before every sync of lumen-app: ArgoCD runs this PreSync
